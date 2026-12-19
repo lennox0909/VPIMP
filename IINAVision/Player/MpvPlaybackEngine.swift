@@ -237,10 +237,13 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
         if let rc = renderContext {
             mpv_render_context_set_update_callback(rc, nil, nil)
-            mpv_render_context_free(rc)
             renderContext = nil
+            // Wait for any in-flight renderNextFrame() on renderQueue to finish before freeing rc
+            renderQueue.sync {}
+            mpv_render_context_free(rc)
         }
         if let handle = mpv {
+            mpv_set_wakeup_callback(handle, nil, nil)
             mpv_terminate_destroy(handle)
             mpv = nil
         }
@@ -330,11 +333,31 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_observe_property(handle, 6, "aid", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 7, "sid", MPV_FORMAT_INT64)
 
-        let myGen = generation
-        startEventLoop(for: handle, generation: myGen)
+        let wakeupCtx = Unmanaged.passUnretained(self).toOpaque()
+        mpv_set_wakeup_callback(handle, { rawCtx in
+            guard let rawCtx else { return }
+            let engine = Unmanaged<MpvPlaybackEngine>.fromOpaque(rawCtx).takeUnretainedValue()
+            engine.scheduleEventDrain()
+        }, wakeupCtx)
 
         if let url = currentTargetURL {
             issueLoadLocked(urlString: url, httpHeaders: currentHttpHeaders, startSec: lastKnownTimeSec)
+        }
+    }
+
+    private func scheduleEventDrain() {
+        mpvQueue.async { [weak self] in
+            self?.drainEventsLocked()
+        }
+    }
+
+    private func drainEventsLocked() {
+        while let handle = self.mpv {
+            guard let eventPtr = mpv_wait_event(handle, 0) else { break }
+            let event = eventPtr.pointee
+            if event.event_id == MPV_EVENT_NONE { break }
+            if event.event_id == MPV_EVENT_SHUTDOWN { break }
+            handleEvent(event, handle: handle)
         }
     }
 
@@ -358,23 +381,6 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         var pauseFlag: Int32 = desiredPaused ? 1 : 0
         mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &pauseFlag)
         command(["loadfile", urlString, "replace"])
-    }
-
-    private func startEventLoop(for handle: OpaquePointer, generation myGen: UInt64) {
-        let loopQueue = DispatchQueue(label: "io.iina.vision.mpv.events.\(myGen)", qos: .utility)
-        loopQueue.async { [weak self] in
-            while let self {
-                let valid = self.frameState.withLock { !$0.isDestroyed && $0.activeGeneration == myGen }
-                if !valid { break }
-
-                guard let eventPtr = mpv_wait_event(handle, 0.25) else { continue }
-                let event = eventPtr.pointee
-                if event.event_id == MPV_EVENT_NONE { continue }
-                if event.event_id == MPV_EVENT_SHUTDOWN { break }
-
-                self.handleEvent(event, handle: handle)
-            }
-        }
     }
 
     private func handleEvent(_ event: mpv_event, handle: OpaquePointer) {
