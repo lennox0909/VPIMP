@@ -23,6 +23,7 @@
 		63646231277C8448E8A3B03F /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1159FF690E612F3C217F4B9B /* Network.framework */; };
 		65B5A5BE4C686DCFAF18FC41 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 57C583E26E4615033528F173 /* MPVKit */; };
 		6712F313EA4F2C41FFFDB941 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 226CAD447EEC63168C0111AA /* Accelerate.framework */; };
+		719F787B1957EA97816A905F /* StereoCinemaMaterial.reality in Resources */ = {isa = PBXBuildFile; fileRef = 7393EC9F8D024109AA75E9D4 /* StereoCinemaMaterial.reality */; };
 		7DFE550B68BA42F48BFD7606 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 233364C0F639D4128B1DE35B /* Metal.framework */; };
 		81EC0A3EE462E899429E84AC /* WatchHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4631C218250CB70719C67 /* WatchHistoryView.swift */; };
 		95A7AB926C5CDB2BE0510E05 /* ImmersiveCinemaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */; };
@@ -66,6 +67,7 @@
 		6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */ = {isa = PBXFileReference; path = StereoCinemaMaterial.usda; sourceTree = "<group>"; };
 		6C9FF4B30ACFBE78F1DB5AF7 /* MpvPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MpvPlaybackEngine.swift; sourceTree = "<group>"; };
 		6ED936946C4105380313E412 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		7393EC9F8D024109AA75E9D4 /* StereoCinemaMaterial.reality */ = {isa = PBXFileReference; path = StereoCinemaMaterial.reality; sourceTree = "<group>"; };
 		7556C51D578A29E9D8FB5725 /* LanServerDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanServerDiscovery.swift; sourceTree = "<group>"; };
 		7C80E5F61A498EFEAC32E9CE /* NetworkModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkModels.swift; sourceTree = "<group>"; };
 		83E643168CA953CA9F6EC682 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -133,6 +135,7 @@
 		7E9EA7F4DF0C978148FF0B83 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				7393EC9F8D024109AA75E9D4 /* StereoCinemaMaterial.reality */,
 				6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */,
 				87164D2E86E6A1D9C4327B0D /* Models */,
 			);
@@ -292,6 +295,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				719F787B1957EA97816A905F /* StereoCinemaMaterial.reality in Resources */,
 				DC900D70023EF728C7CF0A7B /* StereoCinemaMaterial.usda in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

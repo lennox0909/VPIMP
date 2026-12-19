@@ -77,13 +77,17 @@ struct ImmersiveCinemaView: View {
 
             var initialMat: any RealityKit.Material = UnlitMaterial(color: .black)
             var loadedGraph: ShaderGraphMaterial?
-            if let sgm = try? await ShaderGraphMaterial(
-                named: "/Root/StereoCinemaMaterial",
-                from: "StereoCinemaMaterial.usda",
-                in: .main
-            ) {
+            do {
+                let sgm = try await ShaderGraphMaterial(
+                    named: "/Root/StereoCinemaMaterial",
+                    from: "StereoCinemaMaterial.reality",
+                    in: .main
+                )
                 loadedGraph = sgm
                 initialMat = sgm
+                viewModel.statusBanner = "雙眼立體著色器已啟用（左／右眼獨立渲染）"
+            } catch {
+                viewModel.statusBanner = "立體材質載入失敗：\(error.localizedDescription)"
             }
 
             let entity = ModelEntity(mesh: mesh, materials: [initialMat])
