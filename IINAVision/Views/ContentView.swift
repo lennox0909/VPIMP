@@ -2,98 +2,51 @@ import AVKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum VisionMainTab: Hashable {
+    case player
+    case network
+    case history
+}
+
 struct ContentView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
 
+    @State private var selectedTab: VisionMainTab = .player
     @State private var showFileImporter = false
     @State private var showURLSheet = false
     @State private var urlInputText = ""
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 18) {
-                // Header & source buttons
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 8) {
-                            Text("IINA-Leno")
-                                .font(.title.bold())
-                            Text("visionOS AI 3D")
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(.blue.opacity(0.22), in: Capsule())
-                        }
-                        Text(viewModel.videoTitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Label("開啟影片檔", systemImage: "folder")
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button {
-                        showURLSheet = true
-                    } label: {
-                        Label("串流網址", systemImage: "network")
-                    }
-                    .buttonStyle(.bordered)
+        TabView(selection: $selectedTab) {
+            playerTab
+                .tabItem {
+                    Label("播放器", systemImage: "play.rectangle.fill")
                 }
+                .tag(VisionMainTab.player)
 
-                // 4-mode Spatial & AI 3D Mode Switcher
-                HStack(spacing: 10) {
-                    ForEach(SpatialViewingMode.allCases) { mode in
-                        let selected = viewModel.viewingMode == mode
-                        Button {
-                            Task { await switchViewingMode(to: mode) }
-                        } label: {
-                            VStack(spacing: 6) {
-                                Image(systemName: mode.systemImage)
-                                    .font(.title3)
-                                Text(mode.rawValue)
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(
-                                selected ? Color.blue.opacity(0.28) : Color.white.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 14)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14)
-                                    .stroke(selected ? Color.blue : Color.clear, lineWidth: 1.5)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                // Video Stage (2D Window Player OR Immersive Cinema Control Panel)
-                if viewModel.currentURL == nil {
-                    emptyStateView
-                } else if viewModel.viewingMode == .window2D {
-                    VideoPlayer(player: viewModel.player)
-                        .frame(minHeight: 360)
-                        .clipShape(RoundedRectangle(cornerRadius: 20))
-                } else {
-                    immersiveStatusPanel
-                }
-
-                // Playback controls bar
-                if viewModel.currentURL != nil {
-                    playbackControlBar
-                }
+            NetworkBrowserView(viewModel: viewModel) {
+                selectedTab = .player
             }
-            .padding(24)
+            .tabItem {
+                Label("網路串流", systemImage: "externaldrive.connected.to.line.below")
+            }
+            .tag(VisionMainTab.network)
+
+            WatchHistoryView(viewModel: viewModel) {
+                selectedTab = .player
+            }
+            .tabItem {
+                Label("觀看紀錄", systemImage: "clock.arrow.circlepath")
+            }
+            .tag(VisionMainTab.history)
+        }
+        .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
+            Task { await syncImmersiveSpace(for: viewModel.viewingMode) }
+        }
+        .onChange(of: viewModel.aiSettings) { _, _ in
+            viewModel.persistCurrentState()
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -101,7 +54,7 @@ struct ContentView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                viewModel.loadVideo(url: url, isSecurityScoped: true)
+                viewModel.loadLocalFile(url: url, isSecurityScoped: true)
             }
         }
         .sheet(isPresented: $showURLSheet) {
@@ -116,7 +69,7 @@ struct ContentView: View {
                     Spacer()
                     Button("開始播放") {
                         if let url = URL(string: urlInputText.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                            viewModel.loadVideo(url: url)
+                            viewModel.loadDirectURL(url: url)
                             showURLSheet = false
                         }
                     }
@@ -129,6 +82,95 @@ struct ContentView: View {
         }
     }
 
+    private var playerTab: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text("IINA-Leno")
+                            .font(.title.bold())
+                        Text("visionOS AI 3D")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.blue.opacity(0.22), in: Capsule())
+                    }
+                    Text(viewModel.videoTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("開啟影片檔", systemImage: "folder")
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    showURLSheet = true
+                } label: {
+                    Label("串流網址", systemImage: "network")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            if let banner = viewModel.statusBanner {
+                Text(banner)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.blue.opacity(0.22), in: Capsule())
+            }
+
+            // 4-mode Spatial & AI 3D Mode Switcher
+            HStack(spacing: 10) {
+                ForEach(SpatialViewingMode.allCases) { mode in
+                    let selected = viewModel.viewingMode == mode
+                    Button {
+                        Task { await switchViewingMode(to: mode) }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: mode.systemImage)
+                                .font(.title3)
+                            Text(mode.rawValue)
+                                .font(.caption.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            selected ? Color.blue.opacity(0.28) : Color.white.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 14)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(selected ? Color.blue : Color.clear, lineWidth: 1.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if viewModel.currentURL == nil {
+                emptyStateView
+            } else if viewModel.viewingMode == .window2D {
+                VideoPlayer(player: viewModel.player)
+                    .frame(minHeight: 340)
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+            } else {
+                immersiveStatusPanel
+            }
+
+            if viewModel.currentURL != nil {
+                playbackControlBar
+            }
+        }
+        .padding(24)
+    }
+
     private var emptyStateView: some View {
         VStack(spacing: 14) {
             Image(systemName: "view.3d")
@@ -136,17 +178,17 @@ struct ContentView: View {
                 .foregroundStyle(.blue)
             Text("將普通 2D 影片即時轉為 AI 3D 與沉浸式巨幕")
                 .font(.title3.bold())
-            Text("選擇一部影片後，即可一鍵切換「AI 3D 立體」、「AI 弧形巨幕」或「AI 180° 沉浸」模式。")
+            Text("開啟本機影片或切到左側「網路串流」連線區網 NAS，即可一鍵切換 AI 3D 立體、弧形巨幕或 180° 沉浸模式。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 460)
+                .frame(maxWidth: 480)
             Text("AI 深度引擎：\(viewModel.depthEngineLabel)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity, minHeight: 340)
+        .frame(maxWidth: .infinity, minHeight: 320)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
     }
 
@@ -218,7 +260,7 @@ struct ContentView: View {
     private var playbackControlBar: some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
-                Text(formatTime(viewModel.currentTimeSec))
+                Text(SpatialPlayerViewModel.formatTime(viewModel.currentTimeSec))
                     .font(.caption.monospacedDigit())
                 Slider(
                     value: Binding(
@@ -227,7 +269,7 @@ struct ContentView: View {
                     ),
                     in: 0...max(1.0, viewModel.durationSec)
                 )
-                Text(formatTime(viewModel.durationSec))
+                Text(SpatialPlayerViewModel.formatTime(viewModel.durationSec))
                     .font(.caption.monospacedDigit())
             }
 
@@ -263,6 +305,11 @@ struct ContentView: View {
 
     private func switchViewingMode(to mode: SpatialViewingMode) async {
         viewModel.viewingMode = mode
+        viewModel.persistCurrentState()
+        await syncImmersiveSpace(for: mode)
+    }
+
+    private func syncImmersiveSpace(for mode: SpatialViewingMode) async {
         if mode.usesImmersiveSpace {
             if !viewModel.isImmersiveSpaceOpen {
                 let result = await openImmersiveSpace(id: IINAVisionApp.immersiveSpaceID)
@@ -276,13 +323,5 @@ struct ContentView: View {
                 viewModel.isImmersiveSpaceOpen = false
             }
         }
-    }
-
-    private func formatTime(_ sec: Double) -> String {
-        let total = max(0, Int(sec))
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
     }
 }

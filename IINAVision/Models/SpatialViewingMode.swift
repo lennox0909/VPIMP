@@ -1,6 +1,6 @@
 import Foundation
 
-enum SpatialViewingMode: String, CaseIterable, Identifiable {
+enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
     case window2D = "標準 2D 視窗"
     case aiStereo3D = "AI 3D 立體"
     case immersiveCinema = "AI 弧形巨幕"
@@ -31,7 +31,7 @@ enum SpatialViewingMode: String, CaseIterable, Identifiable {
     }
 }
 
-struct AIDepthSettings: Equatable {
+struct AIDepthSettings: Equatable, Codable {
     var isAIEnabled: Bool = true
     var depthStrength: Float = 0.45       // 0.0 ... 1.0 (meters of 3D relief)
     var convergence: Float = 0.35         // 0.0 ... 1.0 (zero-parallax depth plane)
