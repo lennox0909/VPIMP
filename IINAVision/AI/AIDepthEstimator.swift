@@ -4,13 +4,14 @@ import Foundation
 import Vision
 
 /// Real-time on-device AI depth estimator for Apple Vision Pro.
-/// Uses Apple's Core ML `DepthAnythingV2SmallF16` on Neural Engine when bundled/imported,
-/// and seamlessly falls back to a fast perceptual depth-cue estimator so 3D & immersive
-/// modes work immediately out of the box.
+/// Uses Apple's Core ML `DepthAnythingV2SmallF16` on the Neural Engine with:
+/// - 96x54 high-resolution depth grid (5.4x finer than 40x24 for crisp 3D silhouettes)
+/// - 5th-95th percentile robust normalization + contrast curve (prevents outlier flattening)
+/// - Automatic scene-cut detection (snaps immediately on cuts to eliminate 3D depth lag)
 final class AIDepthEstimator: @unchecked Sendable {
 
-    static let gridWidth = 40
-    static let gridHeight = 24
+    static let gridWidth = 96
+    static let gridHeight = 54
 
     enum EngineMode: String {
         case coreML = "Core ML (Depth Anything V2)"
@@ -22,6 +23,7 @@ final class AIDepthEstimator: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.iina.vision.ai-depth", qos: .userInteractive)
     private var isBusy = false
     private var smoothedGrid = [Float](repeating: 0.35, count: gridWidth * gridHeight)
+    private var hasInitializedGrid = false
 
     init() {
         loadCoreMLModelIfAvailable()
@@ -34,14 +36,12 @@ final class AIDepthEstimator: @unchecked Sendable {
             "DepthAnythingV2"
         ]
 
-        // 1. Check app bundle first
         for name in candidateNames {
             if let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") {
                 if loadModel(at: url) { return }
             }
         }
 
-        // 2. Check Documents/Models/ (allows user-imported .mlmodelc / .mlpackage)
         if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             let modelsDir = docs.appendingPathComponent("Models", isDirectory: true)
             for name in candidateNames {
@@ -62,7 +62,7 @@ final class AIDepthEstimator: @unchecked Sendable {
     private func loadModel(at compiledURL: URL) -> Bool {
         do {
             let config = MLModelConfiguration()
-            config.computeUnits = .all // Prefer Apple Neural Engine + GPU
+            config.computeUnits = .all
             let mlModel = try MLModel(contentsOf: compiledURL, configuration: config)
             self.visionModel = try VNCoreMLModel(for: mlModel)
             self.engineMode = .coreML
@@ -75,15 +75,17 @@ final class AIDepthEstimator: @unchecked Sendable {
     func resetSmoothing() {
         queue.async {
             self.smoothedGrid = [Float](repeating: 0.35, count: Self.gridWidth * Self.gridHeight)
+            self.hasInitializedGrid = false
         }
     }
 
-    /// Runs asynchronous depth estimation on a live video frame without blocking 90Hz rendering.
+    /// Runs asynchronous depth estimation on a live video frame without blocking rendering.
     func estimateDepth(
         from pixelBuffer: CVPixelBuffer,
         smoothing: Float,
         completion: @escaping @Sendable ([Float]) -> Void
     ) {
+        let wrapped = SendablePixelBuffer(buffer: pixelBuffer)
         queue.async { [weak self] in
             guard let self else { return }
             if self.isBusy { return }
@@ -92,16 +94,35 @@ final class AIDepthEstimator: @unchecked Sendable {
 
             let rawGrid: [Float]
             if let vnModel = self.visionModel,
-               let mlGrid = self.runCoreMLDepth(pixelBuffer: pixelBuffer, model: vnModel) {
+               let mlGrid = self.runCoreMLDepth(pixelBuffer: wrapped.buffer, model: vnModel) {
                 rawGrid = mlGrid
             } else {
-                rawGrid = self.runPerceptualDepth(pixelBuffer: pixelBuffer)
+                rawGrid = self.runPerceptualDepth(pixelBuffer: wrapped.buffer)
             }
 
-            let alpha = max(0.08, min(1.0, 1.0 - smoothing))
-            for i in 0..<rawGrid.count {
-                self.smoothedGrid[i] = self.smoothedGrid[i] * (1.0 - alpha) + rawGrid[i] * alpha
+            // Detect camera / scene cuts so 3D depth snaps instantly instead of lagging behind
+            var meanDiff: Float = 0
+            if self.hasInitializedGrid {
+                let stride = 8
+                var sum: Float = 0
+                var count = 0
+                var i = 0
+                while i < rawGrid.count {
+                    sum += abs(rawGrid[i] - self.smoothedGrid[i])
+                    count += 1
+                    i += stride
+                }
+                meanDiff = count > 0 ? sum / Float(count) : 0
             }
+
+            let isSceneCut = !self.hasInitializedGrid || meanDiff > 0.16
+            let alpha: Float = isSceneCut ? 1.0 : max(0.25, min(1.0, 1.0 - smoothing * 0.75))
+            let oneMinusAlpha = 1.0 - alpha
+
+            for i in 0..<rawGrid.count {
+                self.smoothedGrid[i] = self.smoothedGrid[i] * oneMinusAlpha + rawGrid[i] * alpha
+            }
+            self.hasInitializedGrid = true
             completion(self.smoothedGrid)
         }
     }
@@ -127,8 +148,6 @@ final class AIDepthEstimator: @unchecked Sendable {
         }
     }
 
-    /// Fast real-time perceptual depth estimation from Y-plane luminance, local contrast,
-    /// and cinematic perspective prior (foreground center/lower subjects pop forward).
     private func runPerceptualDepth(pixelBuffer: CVPixelBuffer) -> [Float] {
         let gw = Self.gridWidth
         let gh = Self.gridHeight
@@ -153,16 +172,13 @@ final class AIDepthEstimator: @unchecked Sendable {
         let bytes = basePtr.assumingMemoryBound(to: UInt8.self)
         let pixelStride = isPlanar ? 1 : 4
 
-        var minVal: Float = 1e9
-        var maxVal: Float = -1e9
-
         for gy in 0..<gh {
-            let v = Float(gy) / Float(gh - 1) // 0 = top, 1 = bottom
+            let v = Float(gy) / Float(gh - 1)
             let py = min(height - 1, max(0, Int(v * Float(height - 1))))
             let rowPtr = bytes.advanced(by: py * bytesPerRow)
 
             for gx in 0..<gw {
-                let u = Float(gx) / Float(gw - 1) // 0 = left, 1 = right
+                let u = Float(gx) / Float(gw - 1)
                 let px = min(width - 1, max(0, Int(u * Float(width - 1))))
 
                 let luma: Float
@@ -176,26 +192,15 @@ final class AIDepthEstimator: @unchecked Sendable {
                     luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
                 }
 
-                // Cinematic depth priors:
-                // 1) Lower frame (ground plane) tends to be closer than upper frame (sky)
-                // 2) Center-focused subjects tend to sit in foreground
-                // 3) Brighter highlights / edges pop slightly forward
                 let dx = (u - 0.5) * 2.0
                 let dy = (v - 0.55) * 2.0
                 let centerWeight = exp(-(dx * dx * 0.9 + dy * dy * 0.7))
                 let groundWeight = v * 0.55
-                let depth = 0.42 * groundWeight + 0.36 * centerWeight + 0.22 * luma
-
-                grid[gy * gw + gx] = depth
-                if depth < minVal { minVal = depth }
-                if depth > maxVal { maxVal = depth }
+                grid[gy * gw + gx] = 0.42 * groundWeight + 0.36 * centerWeight + 0.22 * luma
             }
         }
 
-        let range = max(0.001, maxVal - minVal)
-        for i in 0..<grid.count {
-            grid[i] = (grid[i] - minVal) / range
-        }
+        Self.normalizeAndBoostContrast(&grid)
         return grid
     }
 
@@ -212,9 +217,6 @@ final class AIDepthEstimator: @unchecked Sendable {
         let bpr = CVPixelBufferGetBytesPerRow(pb)
         let fmt = CVPixelBufferGetPixelFormatType(pb)
         guard w > 0, h > 0, let base = CVPixelBufferGetBaseAddress(pb) else { return grid }
-
-        var minVal: Float = 1e9
-        var maxVal: Float = -1e9
 
         for gy in 0..<gh {
             let py = min(h - 1, Int(Float(gy) / Float(gh - 1) * Float(h - 1)))
@@ -233,15 +235,10 @@ final class AIDepthEstimator: @unchecked Sendable {
                     val = Float(row[px]) / 255.0
                 }
                 grid[gy * gw + gx] = val
-                if val < minVal { minVal = val }
-                if val > maxVal { maxVal = val }
             }
         }
 
-        let range = max(0.0001, maxVal - minVal)
-        for i in 0..<grid.count {
-            grid[i] = (grid[i] - minVal) / range
-        }
+        normalizeAndBoostContrast(&grid)
         return grid
     }
 
@@ -255,23 +252,40 @@ final class AIDepthEstimator: @unchecked Sendable {
         let w = shape[shape.count - 1]
         guard w > 0, h > 0 else { return grid }
 
-        var minVal: Float = 1e9
-        var maxVal: Float = -1e9
         for gy in 0..<gh {
             let py = min(h - 1, Int(Float(gy) / Float(gh - 1) * Float(h - 1)))
             for gx in 0..<gw {
                 let px = min(w - 1, Int(Float(gx) / Float(gw - 1) * Float(w - 1)))
-                let idx = py * w + px
-                let val = array[idx].floatValue
-                grid[gy * gw + gx] = val
-                if val < minVal { minVal = val }
-                if val > maxVal { maxVal = val }
+                grid[gy * gw + gx] = array[py * w + px].floatValue
             }
         }
-        let range = max(0.0001, maxVal - minVal)
-        for i in 0..<grid.count {
-            grid[i] = (grid[i] - minVal) / range
-        }
+
+        normalizeAndBoostContrast(&grid)
         return grid
+    }
+
+    /// 5th-95th percentile robust normalization + gentle S-curve contrast boost
+    /// so foreground subjects pop crisply forward and backgrounds recede deeply.
+    private static func normalizeAndBoostContrast(_ grid: inout [Float]) {
+        guard !grid.isEmpty else { return }
+        // Sample every 4th element for fast percentile estimation
+        var samples: [Float] = []
+        samples.reserveCapacity(grid.count / 4 + 1)
+        var i = 0
+        while i < grid.count {
+            samples.append(grid[i])
+            i += 4
+        }
+        samples.sort()
+        let p05 = samples[max(0, Int(Float(samples.count - 1) * 0.05))]
+        let p95 = samples[min(samples.count - 1, Int(Float(samples.count - 1) * 0.95))]
+        let range = max(0.0001, p95 - p05)
+
+        for idx in 0..<grid.count {
+            let t = max(0.0, min(1.0, (grid[idx] - p05) / range))
+            // Smoothstep S-curve boosts foreground/background separation
+            let boosted = t * t * (3.0 - 2.0 * t)
+            grid[idx] = 0.25 * t + 0.75 * boosted
+        }
     }
 }

@@ -33,10 +33,10 @@ enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
 
 struct AIDepthSettings: Equatable, Codable {
     var isAIEnabled: Bool = true
-    var depthStrength: Float = 0.45       // 0.0 ... 1.0 (meters of 3D relief)
-    var convergence: Float = 0.35         // 0.0 ... 1.0 (zero-parallax depth plane)
-    var temporalSmoothing: Float = 0.65   // 0.0 ... 0.92 (EMA anti-flicker smoothing)
-    var screenDistance: Float = 3.4       // 2.0 ... 6.0 meters
-    var screenScale: Float = 1.0          // 0.6 ... 1.8x
+    var depthStrength: Float = 0.65       // 0.0 ... 1.0 (true binocular 3D relief)
+    var convergence: Float = 0.42         // 0.0 ... 1.0 (zero-parallax depth plane)
+    var temporalSmoothing: Float = 0.25   // 0.0 ... 0.90 (low-latency anti-flicker)
+    var screenDistance: Float = 3.2       // 2.0 ... 6.0 meters
+    var screenScale: Float = 1.05         // 0.6 ... 1.8x
     var dimSurroundings: Bool = true
 }

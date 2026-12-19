@@ -2,9 +2,10 @@ import CoreVideo
 import Metal
 import RealityKit
 import SwiftUI
+import os
 
 /// Streams IOSurface CVPixelBuffers from MpvPlaybackEngine into a RealityKit LowLevelTexture
-/// so MKV / TrueHD / libass subtitles render directly onto the AI-displaced 3D cinema screen.
+/// with frame coalescing so stale frames are dropped immediately and never build up latency.
 @MainActor
 final class RealityVideoTextureBridge {
     private let device: MTLDevice?
@@ -12,10 +13,10 @@ final class RealityVideoTextureBridge {
     private var textureCache: CVMetalTextureCache?
 
     private var lowLevelTexture: LowLevelTexture?
-    private(set) var textureResource: TextureResource?
     private var currentWidth: Int = 0
     private var currentHeight: Int = 0
     private var listenerId: UUID?
+    private let pendingUpload = OSAllocatedUnfairLock(initialState: false)
 
     var onTextureResourceChanged: ((TextureResource) -> Void)?
 
@@ -33,9 +34,20 @@ final class RealityVideoTextureBridge {
         if let latest = engine.latestPixelBuffer() {
             uploadFrame(latest.buffer)
         }
-        listenerId = engine.addFrameListener { [weak self] wrapped in
-            Task { @MainActor [weak self] in
-                self?.uploadFrame(wrapped.buffer)
+        listenerId = engine.addFrameListener { [weak self, weak engine] _ in
+            guard let self else { return }
+            let shouldSchedule = self.pendingUpload.withLock { flag -> Bool in
+                if flag { return false }
+                flag = true
+                return true
+            }
+            guard shouldSchedule else { return }
+            Task { @MainActor [weak self, weak engine] in
+                guard let self else { return }
+                self.pendingUpload.withLock { $0 = false }
+                if let latest = engine?.latestPixelBuffer() {
+                    self.uploadFrame(latest.buffer)
+                }
             }
         }
     }
@@ -45,6 +57,7 @@ final class RealityVideoTextureBridge {
             engine.removeFrameListener(id)
             listenerId = nil
         }
+        pendingUpload.withLock { $0 = false }
     }
 
     private func uploadFrame(_ pixelBuffer: CVPixelBuffer) {
@@ -68,7 +81,6 @@ final class RealityVideoTextureBridge {
                 return
             }
             self.lowLevelTexture = llt
-            self.textureResource = resource
             self.currentWidth = width
             self.currentHeight = height
             onTextureResourceChanged?(resource)
@@ -113,25 +125,27 @@ final class RealityVideoTextureBridge {
     }
 }
 
-/// visionOS ImmersiveSpace hosting the live AI-displaced 3D stereo / curved IMAX / 180° dome screen.
+/// visionOS ImmersiveSpace hosting the live zero-allocation AI-displaced 96x54 3D stereo cinema screen.
 struct ImmersiveCinemaView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @State private var screenEntity: ModelEntity?
+    @State private var dynamicMesh: CinemaLowLevelMesh?
     @State private var textureBridge = RealityVideoTextureBridge()
 
     var body: some View {
         RealityView { content in
-            let descriptor = SpatialCinemaMeshBuilder.buildDescriptor(
-                mode: viewModel.viewingMode,
-                aspectRatio: viewModel.videoAspectRatio,
-                depthGrid: viewModel.depthGrid,
-                settings: viewModel.aiSettings
-            )
-            if let mesh = try? MeshResource.generate(from: [descriptor]) {
+            if let cinemaMesh = CinemaLowLevelMesh() {
+                cinemaMesh.update(
+                    mode: viewModel.viewingMode,
+                    aspectRatio: viewModel.videoAspectRatio,
+                    depthGrid: viewModel.depthGrid,
+                    settings: viewModel.aiSettings
+                )
                 var material = UnlitMaterial()
                 material.color = .init(tint: .black)
-                let entity = ModelEntity(mesh: mesh, materials: [material])
+                let entity = ModelEntity(mesh: cinemaMesh.meshResource, materials: [material])
                 content.add(entity)
+                self.dynamicMesh = cinemaMesh
                 self.screenEntity = entity
 
                 textureBridge.onTextureResourceChanged = { [weak entity] resource in
@@ -143,36 +157,32 @@ struct ImmersiveCinemaView: View {
                 textureBridge.start(engine: viewModel.mpvEngine)
             }
         } update: { _ in
-            refreshMesh()
+            refreshMeshInPlace()
         }
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
         .onDisappear {
             textureBridge.stop(engine: viewModel.mpvEngine)
         }
         .onChange(of: viewModel.depthUpdateCounter) { _, _ in
-            refreshMesh()
+            refreshMeshInPlace()
         }
         .onChange(of: viewModel.viewingMode) { _, _ in
-            refreshMesh()
+            refreshMeshInPlace()
         }
         .onChange(of: viewModel.aiSettings) { _, _ in
-            refreshMesh()
+            refreshMeshInPlace()
         }
         .onChange(of: viewModel.videoAspectRatio) { _, _ in
-            refreshMesh()
+            refreshMeshInPlace()
         }
     }
 
-    private func refreshMesh() {
-        guard let entity = screenEntity else { return }
-        let descriptor = SpatialCinemaMeshBuilder.buildDescriptor(
+    private func refreshMeshInPlace() {
+        dynamicMesh?.update(
             mode: viewModel.viewingMode,
             aspectRatio: viewModel.videoAspectRatio,
             depthGrid: viewModel.depthGrid,
             settings: viewModel.aiSettings
         )
-        if let updatedMesh = try? MeshResource.generate(from: [descriptor]) {
-            entity.model?.mesh = updatedMesh
-        }
     }
 }

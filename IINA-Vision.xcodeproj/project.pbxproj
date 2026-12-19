@@ -46,7 +46,7 @@
 		0BCC14F18F1215000B5EA8EE /* AIDepthEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDepthEstimator.swift; sourceTree = "<group>"; };
 		1043A18CAB489ACD3376A2A1 /* SpatialPlayerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialPlayerViewModel.swift; sourceTree = "<group>"; };
 		1159FF690E612F3C217F4B9B /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
-		1377163684AB45CB6B5BAD71 /* IINAVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = IINAVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		1377163684AB45CB6B5BAD71 /* IINA-Leno.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "IINA-Leno.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		1C7DB839418736131A41DE57 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
 		226CAD447EEC63168C0111AA /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
 		233364C0F639D4128B1DE35B /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
@@ -68,7 +68,7 @@
 		83E643168CA953CA9F6EC682 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveCinemaView.swift; sourceTree = "<group>"; };
 		D3E4631C218250CB70719C67 /* WatchHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHistoryView.swift; sourceTree = "<group>"; };
-		D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */ = {isa = PBXFileReference; path = DepthAnythingV2SmallF16.mlpackage; sourceTree = "<group>"; };
+		D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = DepthAnythingV2SmallF16.mlpackage; sourceTree = "<group>"; };
 		E631C69108CB157561E83BD3 /* WebDavService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDavService.swift; sourceTree = "<group>"; };
 		EEB24051A521D4732A0D1492 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		FACC416608C743EDC3FFAAAE /* LocalSmbStreamProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSmbStreamProxy.swift; sourceTree = "<group>"; };
@@ -218,7 +218,7 @@
 		F27E5697D41374ED1E2E5D15 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				1377163684AB45CB6B5BAD71 /* IINAVision.app */,
+				1377163684AB45CB6B5BAD71 /* IINA-Leno.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -243,7 +243,7 @@
 				57C583E26E4615033528F173 /* MPVKit */,
 			);
 			productName = IINAVision;
-			productReference = 1377163684AB45CB6B5BAD71 /* IINAVision.app */;
+			productReference = 1377163684AB45CB6B5BAD71 /* IINA-Leno.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -254,8 +254,6 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
-				TargetAttributes = {
-				};
 			};
 			buildConfigurationList = 4F6F6512C825332E353ABB33 /* Build configuration list for PBXProject "IINA-Vision" */;
 			developmentRegion = en;
@@ -372,6 +370,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				DEVELOPMENT_TEAM = 42G29B8J9B;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IINAVision/Info.plist;
@@ -457,6 +456,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				DEVELOPMENT_TEAM = 42G29B8J9B;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IINAVision/Info.plist;
