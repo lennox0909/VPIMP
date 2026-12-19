@@ -25,6 +25,7 @@ final class SpatialPlayerViewModel {
 
     var viewingMode: SpatialViewingMode = .aiStereo3D
     var isImmersiveSpaceOpen: Bool = false
+    var isControlWindowOpen: Bool = true
     var aiSettings = AIDepthSettings()
 
     // Watch history & active media metadata

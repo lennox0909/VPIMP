@@ -11,6 +11,7 @@ struct ContentView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: VisionMainTab = .player
     @State private var showFileImporter = false
@@ -47,7 +48,19 @@ struct ContentView: View {
         .onChange(of: viewModel.aiSettings) { _, _ in
             viewModel.persistCurrentState()
         }
+        .onAppear {
+            viewModel.isControlWindowOpen = true
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .background {
+                viewModel.isControlWindowOpen = false
+                viewModel.stopPlaybackAndSave()
+            } else if newPhase == .active {
+                viewModel.isControlWindowOpen = true
+            }
+        }
         .onDisappear {
+            viewModel.isControlWindowOpen = false
             viewModel.stopPlaybackAndSave()
             Task {
                 if viewModel.isImmersiveSpaceOpen {

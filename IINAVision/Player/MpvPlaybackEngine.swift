@@ -474,9 +474,9 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_get_property(handle, "video-params/h", MPV_FORMAT_INT64, &h)
         guard w > 0, h > 0 else { return }
 
-        // Cap RealityKit SW texture at 1280x720 for ultra-smooth 60fps alongside Core ML DepthAnythingV2
-        let maxW = 1280.0
-        let maxH = 720.0
+        // Native 1080p Full HD render target (1:1 lossless for 1080p BluRay; fast GPU stereo DIBR)
+        let maxW = 1920.0
+        let maxH = 1080.0
         let scale = min(1.0, min(maxW / Double(w), maxH / Double(h)))
         let targetW = max(2, (Int(Double(w) * scale) / 2) * 2)
         let targetH = max(2, (Int(Double(h) * scale) / 2) * 2)

@@ -64,6 +64,7 @@ final class StereoFramePipeline {
 /// powered by RealityKit's compiled CameraIndexSwitch ShaderGraphMaterial (separate Left & Right eye textures).
 struct ImmersiveCinemaView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
+    @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @State private var pivotEntity: Entity?
     @State private var screenEntity: ModelEntity?
     @State private var pipeline = StereoFramePipeline()
@@ -125,6 +126,16 @@ struct ImmersiveCinemaView: View {
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
         .onDisappear {
             pipeline.stop(engine: viewModel.mpvEngine)
+            viewModel.isImmersiveSpaceOpen = false
+        }
+        .onChange(of: viewModel.isControlWindowOpen) { _, isOpen in
+            if !isOpen {
+                pipeline.stop(engine: viewModel.mpvEngine)
+                Task {
+                    await dismissImmersiveSpace()
+                    viewModel.isImmersiveSpaceOpen = false
+                }
+            }
         }
         .onChange(of: viewModel.viewingMode) { _, _ in
             rebuildScreenGeometryIfNeeded()
