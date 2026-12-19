@@ -5,10 +5,11 @@ import RealityKit
 import simd
 
 /// CineUltra-style real-time Metal GPU Stereo DIBR (Depth-Image-Based Rendering) synthesizer.
-/// Runs two ultra-fast Metal compute kernels (< 0.4 ms total on Apple Vision Pro M2 GPU):
-/// 1. GPU depth normalization + S-curve contrast + temporal EMA smoothing (518x392)
-/// 2. Per-pixel 16-step foreground-priority stereo parallax raymarch + disocclusion background fill,
-///    writing independent Left Eye and Right Eye RealityKit LowLevelTextures in a single command buffer.
+/// Supports ZERO-COPY native 4K hardware-decoded IOSurface CVPixelBuffers from AVSampleBufferVideoRenderer:
+/// - Bi-planar 8-bit NV12 (`420v` / `420f`)
+/// - Bi-planar 10-bit P010 HDR10 (`x420` / `xf20`)
+/// - Single-plane BGRA (`BGRA`, fallback for libmpv)
+/// Converts YCbCr -> RGB + synthesizes Left & Right Eye RealityKit LowLevelTextures in one GPU pass.
 @MainActor
 final class StereoDIBRSynthesizer {
 
@@ -24,6 +25,10 @@ final class StereoDIBRSynthesizer {
         var convergence: Float
         var isAIEnabled: UInt32
         var hasDepth: UInt32
+        var isPlanarYUV: UInt32
+        var isFullRange: UInt32
+        var isHDR10: UInt32
+        var reserved: UInt32
     }
 
     private let device: MTLDevice?
@@ -60,7 +65,7 @@ final class StereoDIBRSynthesizer {
         lastDepthSerial = 0
     }
 
-    /// Synthesizes Left & Right eye stereo frames on the GPU directly into RealityKit LowLevelTextures.
+    /// Synthesizes Left & Right eye stereo frames on the GPU directly into native-resolution RealityKit LowLevelTextures.
     func processFrame(
         videoPixelBuffer: CVPixelBuffer,
         depthFrame: DepthMapFrame?,
@@ -72,7 +77,7 @@ final class StereoDIBRSynthesizer {
         let height = CVPixelBufferGetHeight(videoPixelBuffer)
         guard width > 0, height > 0 else { return }
 
-        // Create Left & Right LowLevelTextures once per resolution
+        // Create native-resolution Left & Right LowLevelTextures (up to 4K 3840x2160)
         if leftLLT == nil || rightLLT == nil || currentWidth != width || currentHeight != height {
             let desc = LowLevelTexture.Descriptor(
                 textureType: .type2D,
@@ -100,24 +105,53 @@ final class StereoDIBRSynthesizer {
 
         guard let leftLLT, let rightLLT else { return }
 
-        // Wrap video CVPixelBuffer as zero-copy MTLTexture
-        var videoCVTex: CVMetalTexture?
-        guard CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault,
-            textureCache,
-            videoPixelBuffer,
-            nil,
-            .bgra8Unorm,
-            width,
-            height,
-            0,
-            &videoCVTex
-        ) == kCVReturnSuccess,
-              let videoCVTex,
-              let srcVideoTex = CVMetalTextureGetTexture(videoCVTex),
-              let cmdBuf = commandQueue.makeCommandBuffer() else {
-            return
+        // Wrap video CVPixelBuffer (either bi-planar NV12/P010 from VideoToolbox or BGRA from libmpv)
+        let pixFmt = CVPixelBufferGetPixelFormatType(videoPixelBuffer)
+        let isPlanar = CVPixelBufferIsPlanar(videoPixelBuffer) && CVPixelBufferGetPlaneCount(videoPixelBuffer) >= 2
+        let is10Bit = pixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            || pixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+        let isFullRange = pixFmt == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            || pixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+
+        var cvTex0: CVMetalTexture?
+        var cvTex1: CVMetalTexture?
+        let tex0: MTLTexture
+        let tex1: MTLTexture
+
+        if isPlanar {
+            let yW = CVPixelBufferGetWidthOfPlane(videoPixelBuffer, 0)
+            let yH = CVPixelBufferGetHeightOfPlane(videoPixelBuffer, 0)
+            let uvW = CVPixelBufferGetWidthOfPlane(videoPixelBuffer, 1)
+            let uvH = CVPixelBufferGetHeightOfPlane(videoPixelBuffer, 1)
+            let yFmt: MTLPixelFormat = is10Bit ? .r16Unorm : .r8Unorm
+            let uvFmt: MTLPixelFormat = is10Bit ? .rg16Unorm : .rg8Unorm
+
+            guard CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, textureCache, videoPixelBuffer, nil, yFmt, yW, yH, 0, &cvTex0
+            ) == kCVReturnSuccess,
+                  CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, textureCache, videoPixelBuffer, nil, uvFmt, uvW, uvH, 1, &cvTex1
+            ) == kCVReturnSuccess,
+                  let c0 = cvTex0, let c1 = cvTex1,
+                  let t0 = CVMetalTextureGetTexture(c0),
+                  let t1 = CVMetalTextureGetTexture(c1) else {
+                return
+            }
+            tex0 = t0
+            tex1 = t1
+        } else {
+            guard CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, textureCache, videoPixelBuffer, nil, .bgra8Unorm, width, height, 0, &cvTex0
+            ) == kCVReturnSuccess,
+                  let c0 = cvTex0,
+                  let t0 = CVMetalTextureGetTexture(c0) else {
+                return
+            }
+            tex0 = t0
+            tex1 = t0
         }
+
+        guard let cmdBuf = commandQueue.makeCommandBuffer() else { return }
 
         // Step 1: Update GPU smoothed depth texture whenever a new AI depth frame arrives
         if settings.isAIEnabled,
@@ -167,23 +201,27 @@ final class StereoDIBRSynthesizer {
             }
         }
 
-        // Step 2: Synthesize Left & Right eye stereo textures via Metal Compute DIBR
+        // Step 2: Synthesize native-resolution Left & Right eye textures on GPU (zero CPU copy)
         let dstLeft = leftLLT.replace(using: cmdBuf)
         let dstRight = rightLLT.replace(using: cmdBuf)
 
         if let enc = cmdBuf.makeComputeCommandEncoder() {
-            // Cinema-calibrated stereo disparity: up to 2.8% per eye (5.6% total L/R separation)
             var stereoU = StereoUniforms(
                 maxDisparityUV: settings.depthStrength * 0.028,
                 convergence: settings.convergence,
                 isAIEnabled: settings.isAIEnabled ? 1 : 0,
-                hasDepth: (hasSmoothedDepth && smoothedDepthTex != nil) ? 1 : 0
+                hasDepth: (hasSmoothedDepth && smoothedDepthTex != nil) ? 1 : 0,
+                isPlanarYUV: isPlanar ? 1 : 0,
+                isFullRange: isFullRange ? 1 : 0,
+                isHDR10: is10Bit ? 1 : 0,
+                reserved: 0
             )
             enc.setComputePipelineState(stereoPipeline)
-            enc.setTexture(srcVideoTex, index: 0)
-            enc.setTexture(smoothedDepthTex ?? srcVideoTex, index: 1)
-            enc.setTexture(dstLeft, index: 2)
-            enc.setTexture(dstRight, index: 3)
+            enc.setTexture(tex0, index: 0)
+            enc.setTexture(tex1, index: 1)
+            enc.setTexture(smoothedDepthTex ?? tex0, index: 2)
+            enc.setTexture(dstLeft, index: 3)
+            enc.setTexture(dstRight, index: 4)
             enc.setBytes(&stereoU, length: MemoryLayout<StereoUniforms>.size, index: 0)
 
             let tg = MTLSize(width: 16, height: 16, depth: 1)
@@ -211,15 +249,7 @@ final class StereoDIBRSynthesizer {
 
         var cvTex: CVMetalTexture?
         guard CVMetalTextureCacheCreateTextureFromImage(
-            kCFAllocatorDefault,
-            cache,
-            pb,
-            nil,
-            mtlFmt,
-            w,
-            h,
-            0,
-            &cvTex
+            kCFAllocatorDefault, cache, pb, nil, mtlFmt, w, h, 0, &cvTex
         ) == kCVReturnSuccess, let cvTex else {
             return nil
         }
@@ -243,9 +273,12 @@ final class StereoDIBRSynthesizer {
             float convergence;
             uint isAIEnabled;
             uint hasDepth;
+            uint isPlanarYUV;
+            uint isFullRange;
+            uint isHDR10;
+            uint reserved;
         };
 
-        // Kernel 1: 3x3 edge-softened normalize + S-curve contrast + GPU EMA temporal smoothing
         kernel void smoothDepthKernel(
             texture2d<float, access::read> rawDepth [[texture(0)]],
             texture2d<float, access::read_write> smoothedDepth [[texture(1)]],
@@ -256,7 +289,6 @@ final class StereoDIBRSynthesizer {
             uint h = smoothedDepth.get_height();
             if (gid.x >= w || gid.y >= h) return;
 
-            // 5-tap cross filter removes AI depth map staircasing so stereo edges never tear
             uint xm = gid.x > 0 ? gid.x - 1 : 0;
             uint xp = gid.x + 1 < w ? gid.x + 1 : w - 1;
             uint ym = gid.y > 0 ? gid.y - 1 : 0;
@@ -279,23 +311,60 @@ final class StereoDIBRSynthesizer {
             smoothedDepth.write(float4(outVal, 0.0f, 0.0f, 1.0f), gid);
         }
 
-        // Smooth continuous 3-iteration backward parallax warp (100% C0 continuous: ZERO stripes, ZERO tearing, ZERO holes).
+        // Sample RGB from either hardware bi-planar YCbCr (NV12 / P010 HDR10) or BGRA texture
+        static inline float4 sampleVideoRGB(
+            texture2d<float, access::sample> tex0,
+            texture2d<float, access::sample> tex1,
+            float2 uv,
+            constant StereoUniforms &u
+        ) {
+            constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+            if (u.isPlanarYUV == 0) {
+                float4 c = tex0.sample(linSampler, uv);
+                return float4(c.rgb, 1.0f);
+            }
+
+            float y = tex0.sample(linSampler, uv).r;
+            float2 cbcr = tex1.sample(linSampler, uv).rg;
+
+            if (u.isFullRange == 0) {
+                y = (y - 16.0f / 255.0f) * (255.0f / 219.0f);
+                cbcr = (cbcr - 128.0f / 255.0f) * (255.0f / 224.0f);
+            } else {
+                cbcr = cbcr - 0.5f;
+            }
+
+            // BT.709 / BT.2020 YCbCr -> RGB matrix
+            float r, g, b;
+            if (u.isHDR10 != 0) {
+                r = y + 1.4746f * cbcr.y;
+                g = y - 0.16455f * cbcr.x - 0.57135f * cbcr.y;
+                b = y + 1.8814f * cbcr.x;
+            } else {
+                r = y + 1.5748f * cbcr.y;
+                g = y - 0.18732f * cbcr.x - 0.46812f * cbcr.y;
+                b = y + 1.8556f * cbcr.x;
+            }
+            return float4(clamp(float3(r, g, b), 0.0f, 1.0f), 1.0f);
+        }
+
         static inline float4 sampleEyeDIBR(
-            texture2d<float, access::sample> srcVideo,
+            texture2d<float, access::sample> tex0,
+            texture2d<float, access::sample> tex1,
             texture2d<float, access::sample> depthTex,
             float2 uv,
             float eyeSign,
-            float maxDisp,
-            float convergence
+            constant StereoUniforms &u
         ) {
             constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+            float maxDisp = u.maxDisparityUV;
+            float convergence = u.convergence;
 
             float d0 = depthTex.sample(linSampler, uv).r;
             float d1 = depthTex.sample(linSampler, float2(clamp(uv.x - eyeSign * maxDisp * 0.35f, 0.0f, 1.0f), uv.y)).r;
             float d2 = depthTex.sample(linSampler, float2(clamp(uv.x - eyeSign * maxDisp * 0.70f, 0.0f, 1.0f), uv.y)).r;
             float dFore = max(d0, max(d1, d2));
 
-            // 3 smooth fixed-point iterations converge to the exact displaced source UV without discontinuities
             float srcU = uv.x;
             for (int iter = 0; iter < 3; ++iter) {
                 float dSample = depthTex.sample(linSampler, float2(srcU, uv.y)).r;
@@ -304,16 +373,15 @@ final class StereoDIBRSynthesizer {
                 srcU = mix(srcU, targetU, 0.65f);
             }
 
-            float4 color = srcVideo.sample(linSampler, float2(srcU, uv.y));
-            return float4(color.rgb, 1.0f);
+            return sampleVideoRGB(tex0, tex1, float2(srcU, uv.y), u);
         }
 
-        // Kernel 2: Synthesize both Left Eye and Right Eye textures in one GPU dispatch
         kernel void synthesizeStereoDIBR(
-            texture2d<float, access::sample> srcVideo [[texture(0)]],
-            texture2d<float, access::sample> depthTex [[texture(1)]],
-            texture2d<float, access::write> outLeft [[texture(2)]],
-            texture2d<float, access::write> outRight [[texture(3)]],
+            texture2d<float, access::sample> tex0 [[texture(0)]],
+            texture2d<float, access::sample> tex1 [[texture(1)]],
+            texture2d<float, access::sample> depthTex [[texture(2)]],
+            texture2d<float, access::write> outLeft [[texture(3)]],
+            texture2d<float, access::write> outRight [[texture(4)]],
             constant StereoUniforms &u [[buffer(0)]],
             uint2 gid [[thread_position_in_grid]]
         ) {
@@ -322,19 +390,16 @@ final class StereoDIBRSynthesizer {
             if (gid.x >= w || gid.y >= h) return;
 
             float2 uv = (float2(gid) + 0.5f) / float2(w, h);
-            constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
 
             if (u.isAIEnabled == 0 || u.hasDepth == 0 || u.maxDisparityUV <= 0.0001f) {
-                float4 c = srcVideo.sample(linSampler, uv);
-                float4 outC = float4(c.rgb, 1.0f);
-                outLeft.write(outC, gid);
-                outRight.write(outC, gid);
+                float4 c = sampleVideoRGB(tex0, tex1, uv, u);
+                outLeft.write(c, gid);
+                outRight.write(c, gid);
                 return;
             }
 
-            // Left eye sees foreground shifted RIGHT (+1) relative to background; Right eye sees foreground shifted LEFT (-1)
-            float4 leftColor = sampleEyeDIBR(srcVideo, depthTex, uv,  1.0f, u.maxDisparityUV, u.convergence);
-            float4 rightColor = sampleEyeDIBR(srcVideo, depthTex, uv, -1.0f, u.maxDisparityUV, u.convergence);
+            float4 leftColor = sampleEyeDIBR(tex0, tex1, depthTex, uv,  1.0f, u);
+            float4 rightColor = sampleEyeDIBR(tex0, tex1, depthTex, uv, -1.0f, u);
 
             outLeft.write(leftColor, gid);
             outRight.write(rightColor, gid);

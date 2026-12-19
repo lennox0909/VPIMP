@@ -6,8 +6,12 @@ import Observation
 @MainActor
 final class SpatialPlayerViewModel {
 
+    let hw4kEngine = Native4KHardwareEngine()
     let mpvEngine = MpvPlaybackEngine()
     private let depthEstimator = AIDepthEstimator()
+
+    var usingHardware4KEngine: Bool = true
+    var activeSubtitle: ActiveSubtitleOverlay?
 
     var currentURL: URL?
     var videoTitle: String = "尚未載入影片"
@@ -17,7 +21,7 @@ final class SpatialPlayerViewModel {
     var durationSec: Double = 0.0
     var playbackRate: Float = 1.0
 
-    // Audio & Subtitle tracks from libmpv
+    // Audio & Subtitle tracks
     var audioTracks: [MediaTrackInfo] = []
     var subtitleTracks: [MediaTrackInfo] = []
     var selectedAudioTrackId: Int = 0
@@ -56,16 +60,19 @@ final class SpatialPlayerViewModel {
     init() {
         depthEngineLabel = depthEstimator.engineMode.rawValue
         historyItems = WatchHistoryStore.loadAll()
-        bindMpvCallbacks()
+        bindEngineCallbacks()
         startDepthSamplingLoop()
     }
 
-    private func bindMpvCallbacks() {
-        mpvEngine.setCallbacks(MpvPlaybackEngine.Callbacks(
+    func activeLatestPixelBuffer() -> (buffer: CVPixelBuffer, serial: UInt64)? {
+        usingHardware4KEngine ? hw4kEngine.latestPixelBuffer() : mpvEngine.latestPixelBuffer()
+    }
+
+    private func bindEngineCallbacks() {
+        hw4kEngine.setCallbacks(Native4KHardwareEngine.Callbacks(
             onTimeUpdate: { [weak self] sec in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    // Throttle UI time updates to ~2Hz so SwiftUI menus/popovers never flicker or lose gaze focus
+                    guard let self, self.usingHardware4KEngine else { return }
                     if abs(sec - self.currentTimeSec) >= 0.5 || sec < self.currentTimeSec {
                         self.currentTimeSec = sec
                     }
@@ -77,25 +84,85 @@ final class SpatialPlayerViewModel {
             },
             onDurationUpdate: { [weak self] dur in
                 Task { @MainActor [weak self] in
-                    guard let self, dur > 0 else { return }
+                    guard let self, self.usingHardware4KEngine, dur > 0 else { return }
                     self.durationSec = dur
                 }
             },
             onPauseUpdate: { [weak self] paused in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, self.usingHardware4KEngine else { return }
                     self.isPlaying = !paused
                 }
             },
             onVideoSizeUpdate: { [weak self] w, h in
                 Task { @MainActor [weak self] in
-                    guard let self, w > 0, h > 0 else { return }
+                    guard let self, self.usingHardware4KEngine, w > 0, h > 0 else { return }
+                    self.videoAspectRatio = Float(w) / Float(h)
+                    self.showBanner("4K 原生硬解管線（\(w)×\(h) · GPU 零拷貝）")
+                }
+            },
+            onTracksUpdate: { [weak self] audio, subs, aid, sid in
+                Task { @MainActor [weak self] in
+                    guard let self, self.usingHardware4KEngine else { return }
+                    self.audioTracks = audio
+                    self.subtitleTracks = subs
+                    self.selectedAudioTrackId = aid
+                    self.selectedSubtitleTrackId = sid
+                }
+            },
+            onSubtitleUpdate: { [weak self] overlay in
+                Task { @MainActor [weak self] in
+                    guard let self, self.usingHardware4KEngine else { return }
+                    self.activeSubtitle = overlay
+                }
+            },
+            onFileLoaded: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.usingHardware4KEngine else { return }
+                    self.persistCurrentState()
+                }
+            },
+            onError: { [weak self] msg in
+                Task { @MainActor [weak self] in
+                    self?.showBanner(msg)
+                }
+            }
+        ))
+
+        mpvEngine.setCallbacks(MpvPlaybackEngine.Callbacks(
+            onTimeUpdate: { [weak self] sec in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.usingHardware4KEngine else { return }
+                    if abs(sec - self.currentTimeSec) >= 0.5 || sec < self.currentTimeSec {
+                        self.currentTimeSec = sec
+                    }
+                    if self.durationSec > 0, abs(sec - self.lastSavedSec) >= 5.0 {
+                        self.lastSavedSec = sec
+                        self.persistCurrentState()
+                    }
+                }
+            },
+            onDurationUpdate: { [weak self] dur in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.usingHardware4KEngine, dur > 0 else { return }
+                    self.durationSec = dur
+                }
+            },
+            onPauseUpdate: { [weak self] paused in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.usingHardware4KEngine else { return }
+                    self.isPlaying = !paused
+                }
+            },
+            onVideoSizeUpdate: { [weak self] w, h in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.usingHardware4KEngine, w > 0, h > 0 else { return }
                     self.videoAspectRatio = Float(w) / Float(h)
                 }
             },
             onTracksUpdate: { [weak self] audio, subs, aid, sid in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, !self.usingHardware4KEngine else { return }
                     self.audioTracks = audio
                     self.subtitleTracks = subs
                     self.selectedAudioTrackId = aid
@@ -104,7 +171,7 @@ final class SpatialPlayerViewModel {
             },
             onFileLoaded: { [weak self] in
                 Task { @MainActor [weak self] in
-                    guard let self else { return }
+                    guard let self, !self.usingHardware4KEngine else { return }
                     self.mpvEngine.setRate(self.playbackRate)
                     if let pendingAid = self.pendingAudioTrackId {
                         self.mpvEngine.selectAudioTrack(pendingAid)
@@ -271,6 +338,8 @@ final class SpatialPlayerViewModel {
         title: String
     ) {
         persistCurrentState()
+        hw4kEngine.stop()
+        mpvEngine.stop()
 
         currentURL = displayURL
         videoTitle = title
@@ -278,6 +347,7 @@ final class SpatialPlayerViewModel {
         subtitleTracks = []
         selectedAudioTrackId = 0
         selectedSubtitleTrackId = 0
+        activeSubtitle = nil
         durationSec = 0
         lastSavedSec = -10.0
         latestDepthFrame = nil
@@ -292,7 +362,6 @@ final class SpatialPlayerViewModel {
             pendingSubtitleTrackId = saved.settings.subtitleTrackId
             if viewingMode != saved.settings.viewingMode {
                 viewingMode = saved.settings.viewingMode
-                requestedImmersiveSync &+= 1
             }
             if resumeSec >= 5.0 {
                 showBanner("已從 \(Self.formatTime(resumeSec)) 繼續播放 · \(saved.settings.viewingMode.rawValue)")
@@ -304,21 +373,49 @@ final class SpatialPlayerViewModel {
 
         currentTimeSec = resumeSec
         isPlaying = true
+        usingHardware4KEngine = true
         requestedImmersiveSync &+= 1
-        mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
+
+        let rate = playbackRate
+        let initAid = pendingAudioTrackId
+        let initSid = pendingSubtitleTrackId
+
+        // Primary: Native 4K lossless GPU hardware pipeline (AVSampleBufferVideoRenderer + FFmpeg)
+        hw4kEngine.load(
+            urlString: targetString,
+            httpHeaders: httpHeaders,
+            startPositionSec: resumeSec,
+            rate: rate,
+            initialAudioTrackId: initAid,
+            initialSubtitleTrackId: initSid
+        ) { [weak self] in
+            // Automatic fallback to libmpv for codecs unsupported by VideoToolbox (e.g. AV1/VP9/Annex-B)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.usingHardware4KEngine = false
+                self.mpvEngine.attachRealityKitMode()
+                self.mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
+            }
+        }
     }
 
     func stopPlaybackAndSave() {
         persistCurrentState()
+        hw4kEngine.stop()
         mpvEngine.stop()
         isPlaying = false
         currentURL = nil
         latestDepthFrame = nil
+        activeSubtitle = nil
     }
 
     func togglePlayPause() {
         let nextPaused = isPlaying
-        mpvEngine.setPaused(nextPaused)
+        if usingHardware4KEngine {
+            hw4kEngine.setPaused(nextPaused)
+        } else {
+            mpvEngine.setPaused(nextPaused)
+        }
         isPlaying = !nextPaused
         if nextPaused {
             persistCurrentState()
@@ -327,7 +424,11 @@ final class SpatialPlayerViewModel {
 
     func seek(to seconds: Double) {
         let clamped = max(0.0, min(durationSec > 0 ? durationSec : seconds, seconds))
-        mpvEngine.seek(to: clamped)
+        if usingHardware4KEngine {
+            hw4kEngine.seek(to: clamped)
+        } else {
+            mpvEngine.seek(to: clamped)
+        }
         currentTimeSec = clamped
         persistCurrentState()
     }
@@ -338,19 +439,31 @@ final class SpatialPlayerViewModel {
 
     func setPlaybackRate(_ rate: Float) {
         playbackRate = rate
-        mpvEngine.setRate(rate)
+        if usingHardware4KEngine {
+            hw4kEngine.setRate(rate)
+        } else {
+            mpvEngine.setRate(rate)
+        }
         persistCurrentState()
     }
 
     func selectAudioTrack(_ id: Int) {
         selectedAudioTrackId = id
-        mpvEngine.selectAudioTrack(id)
+        if usingHardware4KEngine {
+            hw4kEngine.selectAudioTrack(id)
+        } else {
+            mpvEngine.selectAudioTrack(id)
+        }
         persistCurrentState()
     }
 
     func selectSubtitleTrack(_ id: Int) {
         selectedSubtitleTrackId = id
-        mpvEngine.selectSubtitleTrack(id)
+        if usingHardware4KEngine {
+            hw4kEngine.selectSubtitleTrack(id)
+        } else {
+            mpvEngine.selectSubtitleTrack(id)
+        }
         persistCurrentState()
     }
 
@@ -388,7 +501,7 @@ final class SpatialPlayerViewModel {
     private func sampleCurrentFrameForDepth() {
         guard isImmersiveSpaceOpen,
               aiSettings.isAIEnabled,
-              let latest = mpvEngine.latestPixelBuffer(),
+              let latest = activeLatestPixelBuffer(),
               latest.serial != lastDepthFrameSerial else {
             return
         }

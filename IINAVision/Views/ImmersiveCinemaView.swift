@@ -3,32 +3,31 @@ import RealityKit
 import SwiftUI
 import os
 
-/// Coordinates real-time frames from MpvPlaybackEngine + AI DepthMapFrame into StereoDIBRSynthesizer
-/// with frame coalescing so stale frames are dropped and latency stays near zero.
+/// Coordinates real-time frames from Native4KHardwareEngine (and libmpv fallback) + AI DepthMapFrame
+/// into StereoDIBRSynthesizer with frame coalescing so stale frames are dropped immediately.
 @MainActor
 final class StereoFramePipeline {
     let synthesizer = StereoDIBRSynthesizer()
     var stereoMaterial: ShaderGraphMaterial?
-    private var listenerId: UUID?
+    private var hwListenerId: UUID?
+    private var mpvListenerId: UUID?
     private let pendingFlag = OSAllocatedUnfairLock(initialState: false)
 
     func start(
-        engine: MpvPlaybackEngine,
-        depthProvider: @escaping @MainActor () -> DepthMapFrame?,
-        settingsProvider: @escaping @MainActor () -> AIDepthSettings
+        viewModel: SpatialPlayerViewModel
     ) {
-        stop(engine: engine)
+        stop(viewModel: viewModel)
         synthesizer.resetDepthHistory()
 
-        if let latest = engine.latestPixelBuffer() {
+        if let latest = viewModel.activeLatestPixelBuffer() {
             synthesizer.processFrame(
                 videoPixelBuffer: latest.buffer,
-                depthFrame: depthProvider(),
-                settings: settingsProvider()
+                depthFrame: viewModel.latestDepthFrame,
+                settings: viewModel.aiSettings
             )
         }
 
-        listenerId = engine.addFrameListener { [weak self, weak engine] _ in
+        let scheduleUpload: @Sendable (SendablePixelBuffer) -> Void = { [weak self, weak viewModel] _ in
             guard let self else { return }
             let shouldRun = self.pendingFlag.withLock { flag -> Bool in
                 if flag { return false }
@@ -37,40 +36,48 @@ final class StereoFramePipeline {
             }
             guard shouldRun else { return }
 
-            Task { @MainActor [weak self, weak engine] in
-                guard let self else { return }
+            Task { @MainActor [weak self, weak viewModel] in
+                guard let self, let viewModel else { return }
                 self.pendingFlag.withLock { $0 = false }
-                if let latest = engine?.latestPixelBuffer() {
+                if let latest = viewModel.activeLatestPixelBuffer() {
                     self.synthesizer.processFrame(
                         videoPixelBuffer: latest.buffer,
-                        depthFrame: depthProvider(),
-                        settings: settingsProvider()
+                        depthFrame: viewModel.latestDepthFrame,
+                        settings: viewModel.aiSettings
                     )
                 }
             }
         }
+
+        hwListenerId = viewModel.hw4kEngine.addFrameListener(scheduleUpload)
+        mpvListenerId = viewModel.mpvEngine.addFrameListener(scheduleUpload)
     }
 
-    func stop(engine: MpvPlaybackEngine) {
-        if let id = listenerId {
-            engine.removeFrameListener(id)
-            listenerId = nil
+    func stop(viewModel: SpatialPlayerViewModel) {
+        if let id = hwListenerId {
+            viewModel.hw4kEngine.removeFrameListener(id)
+            hwListenerId = nil
+        }
+        if let id = mpvListenerId {
+            viewModel.mpvEngine.removeFrameListener(id)
+            mpvListenerId = nil
         }
         pendingFlag.withLock { $0 = false }
     }
 }
 
-/// visionOS ImmersiveSpace hosting the CineUltra-style per-pixel GPU Stereo DIBR cinema screen
-/// powered by RealityKit's compiled CameraIndexSwitch ShaderGraphMaterial (separate Left & Right eye textures).
+/// visionOS ImmersiveSpace hosting the native 4K lossless GPU Stereo DIBR cinema screen
+/// powered by AVSampleBufferVideoRenderer + Metal GPU YCbCr/Stereo Shader + CameraIndexSwitch.
 struct ImmersiveCinemaView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @State private var pivotEntity: Entity?
     @State private var screenEntity: ModelEntity?
+    @State private var subtitleEntity: ViewAttachmentEntity?
     @State private var pipeline = StereoFramePipeline()
 
     var body: some View {
-        RealityView { content in
+        RealityView { content, attachments in
             guard let mesh = SpatialCinemaMeshBuilder.buildScreenMesh(
                 mode: viewModel.viewingMode,
                 aspectRatio: viewModel.videoAspectRatio,
@@ -81,7 +88,7 @@ struct ImmersiveCinemaView: View {
             pipeline.stereoMaterial = loadedGraph
 
             if loadedGraph != nil {
-                viewModel.statusBanner = "雙眼立體著色器已啟用（左／右眼獨立渲染）"
+                viewModel.statusBanner = "雙眼立體著色器已啟用（4K 原生硬解管線）"
             } else {
                 viewModel.statusBanner = "警告：立體著色器未載入，已退回單眼模式"
             }
@@ -90,6 +97,13 @@ struct ImmersiveCinemaView: View {
             let pivot = Entity()
             let entity = ModelEntity(mesh: mesh, materials: [initialMat])
             pivot.addChild(entity)
+
+            if let subAttachment = attachments.entity(for: "subtitleOverlay") {
+                pivot.addChild(subAttachment)
+                self.subtitleEntity = subAttachment
+                Self.positionSubtitle(subAttachment, settings: viewModel.aiSettings)
+            }
+
             content.add(pivot)
             self.pivotEntity = pivot
             self.screenEntity = entity
@@ -106,7 +120,7 @@ struct ImmersiveCinemaView: View {
                         entity?.model?.materials = [sgm]
                         return
                     } catch {
-                        // Fall through to fallback if parameter binding fails
+                        // Fall through
                     }
                 }
                 var fallback = UnlitMaterial()
@@ -114,23 +128,25 @@ struct ImmersiveCinemaView: View {
                 entity?.model?.materials = [fallback]
             }
 
-            viewModel.mpvEngine.attachRealityKitMode()
-            pipeline.start(
-                engine: viewModel.mpvEngine,
-                depthProvider: { viewModel.latestDepthFrame },
-                settingsProvider: { viewModel.aiSettings }
-            )
-        } update: { _ in
+            if !viewModel.usingHardware4KEngine {
+                viewModel.mpvEngine.attachRealityKitMode()
+            }
+            pipeline.start(viewModel: viewModel)
+        } update: { _, _ in
             rebuildScreenGeometryIfNeeded()
+        } attachments: {
+            Attachment(id: "subtitleOverlay") {
+                SubtitleAttachmentView(overlay: viewModel.activeSubtitle)
+            }
         }
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
         .onDisappear {
-            pipeline.stop(engine: viewModel.mpvEngine)
+            pipeline.stop(viewModel: viewModel)
             viewModel.isImmersiveSpaceOpen = false
         }
         .onChange(of: viewModel.isControlWindowOpen) { _, isOpen in
             if !isOpen {
-                pipeline.stop(engine: viewModel.mpvEngine)
+                pipeline.stop(viewModel: viewModel)
                 Task {
                     await dismissImmersiveSpace()
                     viewModel.isImmersiveSpaceOpen = false
@@ -175,6 +191,14 @@ struct ImmersiveCinemaView: View {
         pivot.orientation = yawQuat * pitchQuat
     }
 
+    private static func positionSubtitle(_ sub: Entity, settings: AIDepthSettings) {
+        let dist = max(2.0, settings.screenDistance)
+        let baseHeight: Float = 1.95 * settings.screenScale
+        sub.position = SIMD3<Float>(0, -baseHeight * 0.38, -dist + 0.08)
+        let scale = max(0.7, dist / 3.2) * settings.screenScale
+        sub.scale = SIMD3<Float>(repeating: scale)
+    }
+
     private func rebuildScreenGeometryIfNeeded() {
         guard let entity = screenEntity,
               let mesh = SpatialCinemaMeshBuilder.buildScreenMesh(
@@ -183,10 +207,11 @@ struct ImmersiveCinemaView: View {
                 settings: viewModel.aiSettings
               ) else { return }
         entity.model?.mesh = mesh
+        if let sub = subtitleEntity {
+            Self.positionSubtitle(sub, settings: viewModel.aiSettings)
+        }
     }
 
-    /// Loads the realitytool-compiled StereoCinemaMaterial.reality archive and extracts its
-    /// CameraIndexSwitch ShaderGraphMaterial from the MaterialCarrier entity.
     private static func loadCompiledStereoMaterial() async -> ShaderGraphMaterial? {
         if let url = Bundle.main.url(forResource: "StereoCinemaMaterial", withExtension: "reality"),
            let root = try? await Entity(contentsOf: url) {
@@ -215,5 +240,34 @@ struct ImmersiveCinemaView: View {
             }
         }
         return nil
+    }
+}
+
+/// Crisp floating 3D subtitle view rendering ASS/SRT text and BluRay PGS bitmaps in front of the cinema screen.
+private struct SubtitleAttachmentView: View {
+    let overlay: ActiveSubtitleOverlay?
+
+    var body: some View {
+        Group {
+            if let img = overlay?.image {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 920, maxHeight: 180)
+                    .shadow(color: .black.opacity(0.85), radius: 6, y: 2)
+            } else if let text = overlay?.text, !text.isEmpty {
+                Text(text)
+                    .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(color: .black, radius: 4, y: 1)
+            } else {
+                Color.clear.frame(width: 1, height: 1)
+            }
+        }
+        .frame(width: 960, height: 180)
     }
 }
