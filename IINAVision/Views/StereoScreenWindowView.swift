@@ -1,32 +1,28 @@
 import RealityKit
 import SwiftUI
-import UIKit
 
-/// Frameless floating 3D Stereo Cinema Window (`WindowGroup` with `.windowStyle(.plain)`).
-/// Supports:
-/// 1. Native visionOS System Environments (Moon / Mt. Hood / Yosemite) + Digital Crown immersion control
-/// 2. Native visionOS window bottom-bar drag (move anywhere, including overhead ceiling)
-/// 3. Native 4-corner resize handles + two-hand MagnifyGesture pinch-to-resize + quick size presets.
+/// Native visionOS 3D Stereo Cinema Window (`WindowGroup`).
+/// Uses standard visionOS window chrome so all 4 native corner resize handles and the bottom
+/// drag/close bar work out of the box, while keeping Apple's native System Environments (Moon)
+/// and top-right Digital Crown immersion control 100% active.
 struct StereoScreenWindowView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var screenEntity: ModelEntity?
     @State private var pipeline = StereoFramePipeline()
-    @State private var currentWindowWidth: CGFloat = 1440
-    @State private var pinchStartWidth: CGFloat?
 
     var body: some View {
         GeometryReader3D { proxy in
             RealityView { content in
                 let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                 let size = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                let mesh = MeshResource.generatePlane(width: size.width, height: size.height, cornerRadius: 0.02)
+                let mesh = MeshResource.generatePlane(width: size.width, height: size.height, cornerRadius: 0.015)
 
                 let loadedGraph = await ImmersiveCinemaView.loadCompiledStereoMaterial()
                 pipeline.stereoMaterial = loadedGraph
 
                 if loadedGraph != nil {
-                    viewModel.statusBanner = "原生環境 3D 模式（支援月球／旋鈕調整沉浸度）"
+                    viewModel.statusBanner = "原生環境 3D 模式（支援月球／旋鈕／角落縮放）"
                 } else {
                     viewModel.statusBanner = "警告：立體著色器未載入，已退回單眼模式"
                 }
@@ -61,26 +57,10 @@ struct StereoScreenWindowView: View {
                 guard let entity = screenEntity else { return }
                 let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                 let size = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                entity.model?.mesh = MeshResource.generatePlane(width: size.width, height: size.height, cornerRadius: 0.02)
+                entity.model?.mesh = MeshResource.generatePlane(width: size.width, height: size.height, cornerRadius: 0.015)
             }
         }
-        // Subtle nearly-transparent backing ensures visionOS hit-tests all 4 corners for native resize handles
-        .background(Color.black.opacity(0.001))
-        .contentShape(Rectangle())
-        .gesture(
-            MagnifyGesture()
-                .onChanged { value in
-                    if pinchStartWidth == nil {
-                        pinchStartWidth = currentWindowWidth
-                    }
-                    let base = pinchStartWidth ?? currentWindowWidth
-                    let targetW = max(640, min(2880, base * value.magnification))
-                    resizeStereoWindow(width: targetW)
-                }
-                .onEnded { _ in
-                    pinchStartWidth = nil
-                }
-        )
+        .ignoresSafeArea()
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
         .onDisappear {
             pipeline.stop(viewModel: viewModel)
@@ -101,27 +81,6 @@ struct StereoScreenWindowView: View {
                 pipeline.stop(viewModel: viewModel)
                 viewModel.isStereoWindowOpen = false
                 dismissWindow(id: IINAVisionApp.stereoWindowID)
-            }
-        }
-        .onChange(of: viewModel.requestedWindowScalePreset) { _, preset in
-            guard let preset else { return }
-            resizeStereoWindow(width: CGFloat(preset))
-            viewModel.requestedWindowScalePreset = nil
-        }
-    }
-
-    private func resizeStereoWindow(width: CGFloat) {
-        let clampedW = max(640, min(2880, width))
-        let safeAspect = CGFloat(max(0.5, min(3.0, viewModel.videoAspectRatio)))
-        let targetH = max(360, clampedW / safeAspect)
-        currentWindowWidth = clampedW
-
-        for scene in UIApplication.shared.connectedScenes {
-            guard let ws = scene as? UIWindowScene else { continue }
-            // Target the stereo screen scene (skip the smaller control window)
-            if ws.session.configuration.name == IINAVisionApp.stereoWindowID
-                || ws.windows.contains(where: { $0.bounds.width >= 1000 || $0.rootViewController?.view.backgroundColor == .clear }) {
-                ws.requestGeometryUpdate(.Vision(size: CGSize(width: clampedW, height: targetH))) { _ in }
             }
         }
     }

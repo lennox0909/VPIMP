@@ -282,33 +282,6 @@ struct ContentView: View {
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
-
-            Divider()
-
-            // Quick screen size bar (works alongside native corner drag & two-hand pinch-to-zoom)
-            HStack(spacing: 10) {
-                Label("銀幕大小（也可用雙手捏合或拉動角落）", systemImage: "arrow.up.left.and.arrow.down.right")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                ForEach(
-                    [("小", Float(960), Float(0.75)),
-                     ("中", Float(1440), Float(1.05)),
-                     ("大", Float(1920), Float(1.40)),
-                     ("巨幕", Float(2560), Float(1.80))],
-                    id: \.0
-                ) { label, winWidth, curveScale in
-                    Button(label) {
-                        if viewModel.viewingMode == .aiStereo3D && viewModel.aiSettings.useSystemEnvironment {
-                            viewModel.requestedWindowScalePreset = winWidth
-                        } else {
-                            viewModel.aiSettings.screenScale = curveScale
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-            }
         }
         .padding(16)
         .frame(maxWidth: .infinity)
