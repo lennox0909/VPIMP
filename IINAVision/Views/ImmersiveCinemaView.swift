@@ -76,6 +76,11 @@ struct ImmersiveCinemaView: View {
     @State private var subtitleEntity: ViewAttachmentEntity?
     @State private var pipeline = StereoFramePipeline()
 
+    // Direct hand-gesture state for moving (yaw/pitch) & resizing (scale) the curved IMAX screen
+    @State private var dragStartYaw: Float?
+    @State private var dragStartPitch: Float?
+    @State private var magnifyStartScale: Float?
+
     var body: some View {
         RealityView { content, attachments in
             guard let mesh = SpatialCinemaMeshBuilder.buildScreenMesh(
@@ -96,6 +101,8 @@ struct ImmersiveCinemaView: View {
             let initialMat: any RealityKit.Material = loadedGraph ?? UnlitMaterial(color: .black)
             let pivot = Entity()
             let entity = ModelEntity(mesh: mesh, materials: [initialMat])
+            entity.components.set(InputTargetComponent())
+            entity.generateCollisionShapes(recursive: false)
             pivot.addChild(entity)
 
             if let subAttachment = attachments.entity(for: "subtitleOverlay") {
@@ -140,6 +147,44 @@ struct ImmersiveCinemaView: View {
             }
         }
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
+        .gesture(
+            DragGesture()
+                .targetedToAnyEntity()
+                .onChanged { value in
+                    if dragStartYaw == nil {
+                        dragStartYaw = viewModel.aiSettings.screenYawDegrees
+                        dragStartPitch = viewModel.aiSettings.screenPitchDegrees
+                    }
+                    let baseYaw = dragStartYaw ?? 0
+                    let basePitch = dragStartPitch ?? 0
+                    // Pinch-and-drag to move the curved screen anywhere around you (including overhead ceiling)
+                    let deltaYaw = Float(-value.translation.width) * 0.12
+                    let deltaPitch = Float(-value.translation.height) * 0.12
+                    viewModel.aiSettings.screenYawDegrees = max(-180, min(180, baseYaw + deltaYaw))
+                    viewModel.aiSettings.screenPitchDegrees = max(-30, min(90, basePitch + deltaPitch))
+                }
+                .onEnded { _ in
+                    dragStartYaw = nil
+                    dragStartPitch = nil
+                    viewModel.persistCurrentState()
+                }
+        )
+        .simultaneousGesture(
+            MagnifyGesture()
+                .targetedToAnyEntity()
+                .onChanged { value in
+                    if magnifyStartScale == nil {
+                        magnifyStartScale = viewModel.aiSettings.screenScale
+                    }
+                    let baseScale = magnifyStartScale ?? 1.0
+                    let nextScale = baseScale * Float(value.magnification)
+                    viewModel.aiSettings.screenScale = max(0.55, min(2.0, nextScale))
+                }
+                .onEnded { _ in
+                    magnifyStartScale = nil
+                    viewModel.persistCurrentState()
+                }
+        )
         .onDisappear {
             pipeline.stop(viewModel: viewModel)
             viewModel.isImmersiveSpaceOpen = false
@@ -207,6 +252,7 @@ struct ImmersiveCinemaView: View {
                 settings: viewModel.aiSettings
               ) else { return }
         entity.model?.mesh = mesh
+        entity.generateCollisionShapes(recursive: false)
         if let sub = subtitleEntity {
             Self.positionSubtitle(sub, settings: viewModel.aiSettings)
         }

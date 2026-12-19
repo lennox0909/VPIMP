@@ -3,7 +3,6 @@ import Foundation
 enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
     case aiStereo3D = "平面巨幕"
     case immersiveCinema = "弧形巨幕"
-    case immersive180Dome = "180° 沉浸"
 
     var id: String { rawValue }
 
@@ -11,15 +10,13 @@ enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .aiStereo3D: return "rectangle.inset.filled"
         case .immersiveCinema: return "pano"
-        case .immersive180Dome: return "globe"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .aiStereo3D: return "懸浮電影院平面巨幕（可自由切換 2D / AI 3D 立體）"
-        case .immersiveCinema: return "暗房弧形 IMAX 巨幕（可自由切換 2D / AI 3D 立體）"
-        case .immersive180Dome: return "180° 環繞球面沉浸投影（可自由切換 2D / AI 3D 立體）"
+        case .aiStereo3D: return "懸浮電影院平面巨幕（支援原生月球環境與手指拖拉縮放）"
+        case .immersiveCinema: return "暗房弧形 IMAX 巨幕（支援手指拖移位置與雙手縮放）"
         }
     }
 
@@ -30,10 +27,8 @@ enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
         switch raw {
         case "平面巨幕", "AI 3D 立體", "標準 2D 視窗":
             self = .aiStereo3D
-        case "弧形巨幕", "AI 弧形巨幕":
+        case "弧形巨幕", "AI 弧形巨幕", "180° 沉浸", "AI 180° 沉浸":
             self = .immersiveCinema
-        case "180° 沉浸", "AI 180° 沉浸":
-            self = .immersive180Dome
         default:
             self = .aiStereo3D
         }

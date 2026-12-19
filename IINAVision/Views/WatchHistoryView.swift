@@ -124,8 +124,7 @@ struct WatchHistoryView: View {
                     let tags: [String] = [
                         s.viewingMode.rawValue,
                         s.aiSettings.isAIEnabled ? "AI 景深 \(Int(s.aiSettings.depthStrength * 100))%" : "2D 模式",
-                        abs(s.playbackRate - 1.0) > 0.01 ? String(format: "%.2gx", s.playbackRate) : nil,
-                        String(format: "%.1fm", s.aiSettings.screenDistance)
+                        abs(s.playbackRate - 1.0) > 0.01 ? String(format: "%.2gx", s.playbackRate) : nil
                     ].compactMap { $0 }
 
                     Text(tags.joined(separator: " · "))

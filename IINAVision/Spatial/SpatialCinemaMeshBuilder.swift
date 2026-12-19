@@ -48,16 +48,6 @@ enum SpatialCinemaMeshBuilder {
                     let z = -cos(theta) * radius
                     let y = (0.5 - v) * (baseHeight * 1.25) + eyeHeight
                     pos = SIMD3<Float>(x, y, z)
-
-                case .immersive180Dome:
-                    let radius = max(2.4, distance)
-                    let yaw = (u - 0.5) * Float.pi * 0.92
-                    let pitch = (0.5 - v) * (Float.pi * 0.58)
-                    let cosPitch = cos(pitch)
-                    let x = sin(yaw) * cosPitch * radius
-                    let y = sin(pitch) * radius + eyeHeight
-                    let z = -cos(yaw) * cosPitch * radius
-                    pos = SIMD3<Float>(x, y, z)
                 }
 
                 positions.append(pos)

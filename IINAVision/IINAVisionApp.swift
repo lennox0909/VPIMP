@@ -18,6 +18,7 @@ struct IINAVisionApp: App {
             StereoScreenWindowView(viewModel: viewModel)
         }
         .windowStyle(.plain)
+        .windowResizability(.contentMinSize)
         .defaultSize(width: 1440, height: 810)
 
         ImmersiveSpace(id: Self.immersiveSpaceID) {

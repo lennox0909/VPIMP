@@ -270,68 +270,9 @@ struct ContentView: View {
                 }
             }
 
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(format: "銀幕距離：%.1f 公尺", viewModel.aiSettings.screenDistance))
-                        .font(.caption)
-                    Slider(value: $viewModel.aiSettings.screenDistance, in: 2.0...6.0)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(String(format: "銀幕尺寸：%.1fx", viewModel.aiSettings.screenScale))
-                        .font(.caption)
-                    Slider(value: $viewModel.aiSettings.screenScale, in: 0.6...1.8)
-                }
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Text("銀幕位置與躺看角度")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("坐姿正前") {
-                        viewModel.aiSettings.screenPitchDegrees = 0
-                        viewModel.aiSettings.screenYawDegrees = 0
-                        viewModel.aiSettings.screenVerticalOffset = 0
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button("斜躺靠枕") {
-                        viewModel.aiSettings.screenPitchDegrees = 40
-                        viewModel.aiSettings.screenVerticalOffset = 0.15
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button("躺平天花板") {
-                        viewModel.aiSettings.screenPitchDegrees = 85
-                        viewModel.aiSettings.screenVerticalOffset = 0.25
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-
-                HStack(spacing: 20) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("仰角（天花板）：\(Int(viewModel.aiSettings.screenPitchDegrees))°")
-                            .font(.caption)
-                        Slider(value: $viewModel.aiSettings.screenPitchDegrees, in: -30...90)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("水平方位：\(Int(viewModel.aiSettings.screenYawDegrees))°")
-                            .font(.caption)
-                        Slider(value: $viewModel.aiSettings.screenYawDegrees, in: -180...180)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(format: "高度微調：%+.2f m", viewModel.aiSettings.screenVerticalOffset))
-                            .font(.caption)
-                        Slider(value: $viewModel.aiSettings.screenVerticalOffset, in: -1.0...1.5)
-                    }
-                }
-            }
+            Label("提示：可直接用手指拖曳銀幕移動位置（含天花板），並拉動角落或雙手捏合縮放畫面大小。", systemImage: "hand.pinch")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(16)
         .frame(maxWidth: .infinity)

@@ -61,6 +61,7 @@ struct StereoScreenWindowView: View {
                 entity.model?.mesh = MeshResource.generatePlane(width: size.width, height: size.height, cornerRadius: 0.025)
             }
         }
+        .frame(minWidth: 480, maxWidth: .infinity, minHeight: 270, maxHeight: .infinity)
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
         .onDisappear {
             pipeline.stop(viewModel: viewModel)
