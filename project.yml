@@ -1,0 +1,55 @@
+name: IINA-Vision
+options:
+  bundleIdPrefix: io.iina
+  deploymentTarget:
+    visionOS: "2.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    PRODUCT_NAME: "IINA-Leno"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  IINAVision:
+    type: application
+    platform: visionOS
+    deploymentTarget: "2.0"
+    sources:
+      - path: IINAVision
+        excludes:
+          - "**/*.md"
+    info:
+      path: IINAVision/Info.plist
+      properties:
+        CFBundleDisplayName: "IINA-Leno"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UIApplicationSceneManifest:
+          UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations: {}
+        NSLocalNetworkUsageDescription: "用於連線區網 NAS（SMB / WebDAV）串流播放影片。"
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportsDocumentBrowser: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.iina.vision
+        SUPPORTED_PLATFORMS: "xros xrsimulator"
+        TARGETED_DEVICE_FAMILY: "7"
+        GENERATE_INFOPLIST_FILE: false
+        ENABLE_PREVIEWS: true
+    dependencies:
+      - sdk: SwiftUI.framework
+      - sdk: RealityKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: CoreML.framework
+      - sdk: Vision.framework
+      - sdk: Metal.framework
+      - sdk: CoreVideo.framework
+      - sdk: Accelerate.framework

@@ -1,0 +1,288 @@
+import AVKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @Bindable var viewModel: SpatialPlayerViewModel
+    @Environment(\.openImmersiveSpace) private var openImmersiveSpace
+    @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
+
+    @State private var showFileImporter = false
+    @State private var showURLSheet = false
+    @State private var urlInputText = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                // Header & source buttons
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            Text("IINA-Leno")
+                                .font(.title.bold())
+                            Text("visionOS AI 3D")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.blue.opacity(0.22), in: Capsule())
+                        }
+                        Text(viewModel.videoTitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("開啟影片檔", systemImage: "folder")
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button {
+                        showURLSheet = true
+                    } label: {
+                        Label("串流網址", systemImage: "network")
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                // 4-mode Spatial & AI 3D Mode Switcher
+                HStack(spacing: 10) {
+                    ForEach(SpatialViewingMode.allCases) { mode in
+                        let selected = viewModel.viewingMode == mode
+                        Button {
+                            Task { await switchViewingMode(to: mode) }
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: mode.systemImage)
+                                    .font(.title3)
+                                Text(mode.rawValue)
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(
+                                selected ? Color.blue.opacity(0.28) : Color.white.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 14)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(selected ? Color.blue : Color.clear, lineWidth: 1.5)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                // Video Stage (2D Window Player OR Immersive Cinema Control Panel)
+                if viewModel.currentURL == nil {
+                    emptyStateView
+                } else if viewModel.viewingMode == .window2D {
+                    VideoPlayer(player: viewModel.player)
+                        .frame(minHeight: 360)
+                        .clipShape(RoundedRectangle(cornerRadius: 20))
+                } else {
+                    immersiveStatusPanel
+                }
+
+                // Playback controls bar
+                if viewModel.currentURL != nil {
+                    playbackControlBar
+                }
+            }
+            .padding(24)
+        }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie, .video],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.loadVideo(url: url, isSecurityScoped: true)
+            }
+        }
+        .sheet(isPresented: $showURLSheet) {
+            VStack(spacing: 16) {
+                Text("開啟網路串流（HTTP / WebDAV / HLS）")
+                    .font(.headline)
+                TextField("https://... 或 http://192.168.x.x/movie.mp4", text: $urlInputText)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                HStack {
+                    Button("取消") { showURLSheet = false }
+                    Spacer()
+                    Button("開始播放") {
+                        if let url = URL(string: urlInputText.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                            viewModel.loadVideo(url: url)
+                            showURLSheet = false
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(URL(string: urlInputText.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
+                }
+            }
+            .padding(28)
+            .frame(width: 480)
+        }
+    }
+
+    private var emptyStateView: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "view.3d")
+                .font(.system(size: 54))
+                .foregroundStyle(.blue)
+            Text("將普通 2D 影片即時轉為 AI 3D 與沉浸式巨幕")
+                .font(.title3.bold())
+            Text("選擇一部影片後，即可一鍵切換「AI 3D 立體」、「AI 弧形巨幕」或「AI 180° 沉浸」模式。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+            Text("AI 深度引擎：\(viewModel.depthEngineLabel)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, minHeight: 340)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var immersiveStatusPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label(viewModel.viewingMode.rawValue, systemImage: viewModel.viewingMode.systemImage)
+                    .font(.headline)
+                Spacer()
+                Text(viewModel.depthEngineLabel)
+                    .font(.caption)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.blue.opacity(0.18), in: Capsule())
+            }
+
+            Text(viewModel.viewingMode.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Divider()
+
+            Toggle("啟用 AI 即時 2D → 3D 景深轉換", isOn: $viewModel.aiSettings.isAIEnabled)
+
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("3D 立體景深強度：\(Int(viewModel.aiSettings.depthStrength * 100))%")
+                        .font(.caption)
+                    Slider(value: $viewModel.aiSettings.depthStrength, in: 0...1)
+                        .disabled(!viewModel.aiSettings.isAIEnabled)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("焦點平面（出屏／入屏）：\(Int(viewModel.aiSettings.convergence * 100))%")
+                        .font(.caption)
+                    Slider(value: $viewModel.aiSettings.convergence, in: 0...1)
+                        .disabled(!viewModel.aiSettings.isAIEnabled)
+                }
+            }
+
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(format: "銀幕距離：%.1f 公尺", viewModel.aiSettings.screenDistance))
+                        .font(.caption)
+                    Slider(value: $viewModel.aiSettings.screenDistance, in: 2.0...6.0)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(String(format: "銀幕尺寸：%.1fx", viewModel.aiSettings.screenScale))
+                        .font(.caption)
+                    Slider(value: $viewModel.aiSettings.screenScale, in: 0.6...1.8)
+                }
+            }
+
+            HStack(spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("AI 景深防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
+                        .font(.caption)
+                    Slider(value: $viewModel.aiSettings.temporalSmoothing, in: 0.1...0.9)
+                        .disabled(!viewModel.aiSettings.isAIEnabled)
+                }
+                Toggle("暗房環境調光", isOn: $viewModel.aiSettings.dimSurroundings)
+                    .frame(maxWidth: 200)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+    }
+
+    private var playbackControlBar: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Text(formatTime(viewModel.currentTimeSec))
+                    .font(.caption.monospacedDigit())
+                Slider(
+                    value: Binding(
+                        get: { viewModel.currentTimeSec },
+                        set: { viewModel.seek(to: $0) }
+                    ),
+                    in: 0...max(1.0, viewModel.durationSec)
+                )
+                Text(formatTime(viewModel.durationSec))
+                    .font(.caption.monospacedDigit())
+            }
+
+            HStack(spacing: 16) {
+                Button { viewModel.seekRelative(-10) } label: {
+                    Image(systemName: "gobackward.10")
+                }
+                Button { viewModel.togglePlayPause() } label: {
+                    Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title2)
+                }
+                Button { viewModel.seekRelative(10) } label: {
+                    Image(systemName: "goforward.10")
+                }
+
+                Spacer()
+
+                Menu {
+                    ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                        Button("\(String(format: "%.2gx", rate))") {
+                            viewModel.setPlaybackRate(rate)
+                        }
+                    }
+                } label: {
+                    Text(String(format: "%.2gx", viewModel.playbackRate))
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+        }
+        .padding(14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func switchViewingMode(to mode: SpatialViewingMode) async {
+        viewModel.viewingMode = mode
+        if mode.usesImmersiveSpace {
+            if !viewModel.isImmersiveSpaceOpen {
+                let result = await openImmersiveSpace(id: IINAVisionApp.immersiveSpaceID)
+                if case .opened = result {
+                    viewModel.isImmersiveSpaceOpen = true
+                }
+            }
+        } else {
+            if viewModel.isImmersiveSpaceOpen {
+                await dismissImmersiveSpace()
+                viewModel.isImmersiveSpaceOpen = false
+            }
+        }
+    }
+
+    private func formatTime(_ sec: Double) -> String {
+        let total = max(0, Int(sec))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+}

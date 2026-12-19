@@ -1,0 +1,10 @@
+# Xcode / SwiftPM build outputs
+.build/
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Downloaded Core ML models (reproducible via Scripts/download_depth_model.sh)
+IINAVision/Resources/Models/*.mlpackage/
+IINAVision/Resources/Models/*.mlmodelc/
