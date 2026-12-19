@@ -10,6 +10,8 @@ struct PerVideoPlaybackSettings: Codable, Equatable {
     var playbackRate: Float = 1.0
     var viewingMode: SpatialViewingMode = .window2D
     var aiSettings: AIDepthSettings = AIDepthSettings()
+    var audioTrackId: Int? = nil
+    var subtitleTrackId: Int? = nil
 }
 
 struct WatchHistoryItem: Identifiable, Codable, Equatable {

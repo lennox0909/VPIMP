@@ -1,6 +1,15 @@
 {
-  "originHash" : "a955ee470974e851a65d05beddefab8211a9e227af257be8e031be69621bfbda",
+  "originHash" : "cf948100b9a3d0683885b18eac0ee95b804d076eee78ce8b1edb7a838c19f5ae",
   "pins" : [
+    {
+      "identity" : "mpvkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mpvkit/MPVKit.git",
+      "state" : {
+        "revision" : "a92e5605ec66108cb9d11ec8e5d9165feba0b255",
+        "version" : "1.1.1"
+      }
+    },
     {
       "identity" : "smbclient",
       "kind" : "remoteSourceControl",

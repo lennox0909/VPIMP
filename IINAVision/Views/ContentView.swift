@@ -1,4 +1,3 @@
-import AVKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -157,7 +156,7 @@ struct ContentView: View {
             if viewModel.currentURL == nil {
                 emptyStateView
             } else if viewModel.viewingMode == .window2D {
-                VideoPlayer(player: viewModel.player)
+                MpvVideoSurfaceView(engine: viewModel.mpvEngine)
                     .frame(minHeight: 340)
                     .clipShape(RoundedRectangle(cornerRadius: 20))
             } else {
@@ -286,6 +285,53 @@ struct ContentView: View {
                 }
 
                 Spacer()
+
+                if !viewModel.audioTracks.isEmpty {
+                    Menu {
+                        ForEach(viewModel.audioTracks) { track in
+                            Button {
+                                viewModel.selectAudioTrack(track.id)
+                            } label: {
+                                if track.id == viewModel.selectedAudioTrackId {
+                                    Label(track.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(track.displayName)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("音軌", systemImage: "waveform")
+                            .font(.subheadline)
+                    }
+                }
+
+                if !viewModel.subtitleTracks.isEmpty {
+                    Menu {
+                        Button {
+                            viewModel.selectSubtitleTrack(0)
+                        } label: {
+                            if viewModel.selectedSubtitleTrackId == 0 {
+                                Label("關閉字幕", systemImage: "checkmark")
+                            } else {
+                                Text("關閉字幕")
+                            }
+                        }
+                        ForEach(viewModel.subtitleTracks) { track in
+                            Button {
+                                viewModel.selectSubtitleTrack(track.id)
+                            } label: {
+                                if track.id == viewModel.selectedSubtitleTrackId {
+                                    Label(track.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(track.displayName)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("字幕", systemImage: "captions.bubble")
+                            .font(.subheadline)
+                    }
+                }
 
                 Menu {
                     ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in

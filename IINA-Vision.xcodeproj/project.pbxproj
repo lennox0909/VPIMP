@@ -12,12 +12,16 @@
 		13674C0CB9C948B6CE5D02F1 /* WebDavService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E631C69108CB157561E83BD3 /* WebDavService.swift */; };
 		1A90B374E154D17AD14C31DB /* NetworkModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C80E5F61A498EFEAC32E9CE /* NetworkModels.swift */; };
 		1AEBC74D5EC03A1CDDAACF26 /* SpatialCinemaMeshBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07AB4948AD42717C12D98257 /* SpatialCinemaMeshBuilder.swift */; };
+		21C318FF9DA423C97A9FFC90 /* MpvVideoSurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EC0F597D6A996B52DD545C1 /* MpvVideoSurfaceView.swift */; };
 		24BD08ECC98F466ECBF8E48F /* SmbService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E0F5BCC5DC6AF664C3D4D3E /* SmbService.swift */; };
 		2892A9A64BE0C78F46164495 /* DepthAnythingV2SmallF16.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */; };
 		35FAB14F958388ECA6D16453 /* WatchHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A5E3E8F3A14C8B79F8E1F58 /* WatchHistoryStore.swift */; };
+		36CE9E333F26CC04F7AA7DED /* MpvPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C9FF4B30ACFBE78F1DB5AF7 /* MpvPlaybackEngine.swift */; };
+		43D0E34E21B6E9DBBBB61840 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6ED936946C4105380313E412 /* MetalKit.framework */; };
 		4F162DFB79360C62EB1E53B1 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 609446CE315EEF2148308C8E /* CoreVideo.framework */; };
 		59D6CAFC8DB0779B6C4151AA /* NetworkBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 298BE0A9AB43043D82AA9540 /* NetworkBrowserView.swift */; };
 		63646231277C8448E8A3B03F /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1159FF690E612F3C217F4B9B /* Network.framework */; };
+		65B5A5BE4C686DCFAF18FC41 /* MPVKit in Frameworks */ = {isa = PBXBuildFile; productRef = 57C583E26E4615033528F173 /* MPVKit */; };
 		6712F313EA4F2C41FFFDB941 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 226CAD447EEC63168C0111AA /* Accelerate.framework */; };
 		7DFE550B68BA42F48BFD7606 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 233364C0F639D4128B1DE35B /* Metal.framework */; };
 		81EC0A3EE462E899429E84AC /* WatchHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4631C218250CB70719C67 /* WatchHistoryView.swift */; };
@@ -52,10 +56,13 @@
 		3A5E3E8F3A14C8B79F8E1F58 /* WatchHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHistoryStore.swift; sourceTree = "<group>"; };
 		3A666DC9451302355761A611 /* SpatialViewingMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialViewingMode.swift; sourceTree = "<group>"; };
 		3AAB9673EE421F23FC690A2F /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		3EC0F597D6A996B52DD545C1 /* MpvVideoSurfaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MpvVideoSurfaceView.swift; sourceTree = "<group>"; };
 		4AD451234174A1AF14974DC4 /* CoreML.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreML.framework; path = System/Library/Frameworks/CoreML.framework; sourceTree = SDKROOT; };
 		5138656376F9BA2E3DE33740 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		5C07281C6456E583D6E761CD /* RealityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = RealityKit.framework; path = System/Library/Frameworks/RealityKit.framework; sourceTree = SDKROOT; };
 		609446CE315EEF2148308C8E /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
+		6C9FF4B30ACFBE78F1DB5AF7 /* MpvPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MpvPlaybackEngine.swift; sourceTree = "<group>"; };
+		6ED936946C4105380313E412 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		7556C51D578A29E9D8FB5725 /* LanServerDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanServerDiscovery.swift; sourceTree = "<group>"; };
 		7C80E5F61A498EFEAC32E9CE /* NetworkModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkModels.swift; sourceTree = "<group>"; };
 		83E643168CA953CA9F6EC682 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -73,6 +80,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0B44F860452220B719FE7956 /* SMBClient in Frameworks */,
+				65B5A5BE4C686DCFAF18FC41 /* MPVKit in Frameworks */,
 				99DD52B07223F17CC1417A5A /* SwiftUI.framework in Frameworks */,
 				BDB5E0793515ECFEEF25D6A7 /* RealityKit.framework in Frameworks */,
 				CABA6EE18A54E55A67D77E97 /* AVFoundation.framework in Frameworks */,
@@ -80,6 +88,7 @@
 				015B3DA5091FFB936C2B85E8 /* CoreML.framework in Frameworks */,
 				FB0FFE37C8C1A37E35D15C62 /* Vision.framework in Frameworks */,
 				7DFE550B68BA42F48BFD7606 /* Metal.framework in Frameworks */,
+				43D0E34E21B6E9DBBBB61840 /* MetalKit.framework in Frameworks */,
 				4F162DFB79360C62EB1E53B1 /* CoreVideo.framework in Frameworks */,
 				6712F313EA4F2C41FFFDB941 /* Accelerate.framework in Frameworks */,
 				63646231277C8448E8A3B03F /* Network.framework in Frameworks */,
@@ -94,6 +103,7 @@
 			children = (
 				2AB7AA61B3E94C3812F5F0EE /* ContentView.swift */,
 				9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */,
+				3EC0F597D6A996B52DD545C1 /* MpvVideoSurfaceView.swift */,
 				298BE0A9AB43043D82AA9540 /* NetworkBrowserView.swift */,
 				D3E4631C218250CB70719C67 /* WatchHistoryView.swift */,
 			);
@@ -169,6 +179,7 @@
 				4AD451234174A1AF14974DC4 /* CoreML.framework */,
 				609446CE315EEF2148308C8E /* CoreVideo.framework */,
 				233364C0F639D4128B1DE35B /* Metal.framework */,
+				6ED936946C4105380313E412 /* MetalKit.framework */,
 				1159FF690E612F3C217F4B9B /* Network.framework */,
 				5C07281C6456E583D6E761CD /* RealityKit.framework */,
 				5138656376F9BA2E3DE33740 /* SwiftUI.framework */,
@@ -189,6 +200,7 @@
 		DC4232CFA4839A5D36AE8E76 /* Player */ = {
 			isa = PBXGroup;
 			children = (
+				6C9FF4B30ACFBE78F1DB5AF7 /* MpvPlaybackEngine.swift */,
 				1043A18CAB489ACD3376A2A1 /* SpatialPlayerViewModel.swift */,
 			);
 			path = Player;
@@ -228,6 +240,7 @@
 			name = IINAVision;
 			packageProductDependencies = (
 				864032EF0F3CAE238A4C38B9 /* SMBClient */,
+				57C583E26E4615033528F173 /* MPVKit */,
 			);
 			productName = IINAVision;
 			productReference = 1377163684AB45CB6B5BAD71 /* IINAVision.app */;
@@ -254,6 +267,7 @@
 			mainGroup = B5275DF076BC4ED1CFB0550D;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				8A61465912AA0F3E3980DC57 /* XCRemoteSwiftPackageReference "MPVKit" */,
 				6A1BF4FEE29BA0141328E985 /* XCRemoteSwiftPackageReference "SMBClient" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -278,6 +292,8 @@
 				95A7AB926C5CDB2BE0510E05 /* ImmersiveCinemaView.swift in Sources */,
 				BE61185EA21AA5E98029983A /* LanServerDiscovery.swift in Sources */,
 				DA8BB51CCE4A7C24EE26EDC1 /* LocalSmbStreamProxy.swift in Sources */,
+				36CE9E333F26CC04F7AA7DED /* MpvPlaybackEngine.swift in Sources */,
+				21C318FF9DA423C97A9FFC90 /* MpvVideoSurfaceView.swift in Sources */,
 				59D6CAFC8DB0779B6C4151AA /* NetworkBrowserView.swift in Sources */,
 				1A90B374E154D17AD14C31DB /* NetworkModels.swift in Sources */,
 				24BD08ECC98F466ECBF8E48F /* SmbService.swift in Sources */,
@@ -488,9 +504,22 @@
 				minimumVersion = 0.1.0;
 			};
 		};
+		8A61465912AA0F3E3980DC57 /* XCRemoteSwiftPackageReference "MPVKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/mpvkit/MPVKit.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.1.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		57C583E26E4615033528F173 /* MPVKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 8A61465912AA0F3E3980DC57 /* XCRemoteSwiftPackageReference "MPVKit" */;
+			productName = MPVKit;
+		};
 		864032EF0F3CAE238A4C38B9 /* SMBClient */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 6A1BF4FEE29BA0141328E985 /* XCRemoteSwiftPackageReference "SMBClient" */;
