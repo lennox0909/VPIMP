@@ -8,6 +8,7 @@ import os
 @MainActor
 final class StereoFramePipeline {
     let synthesizer = StereoDIBRSynthesizer()
+    var stereoMaterial: ShaderGraphMaterial?
     private var listenerId: UUID?
     private let pendingFlag = OSAllocatedUnfairLock(initialState: false)
 
@@ -60,11 +61,10 @@ final class StereoFramePipeline {
 }
 
 /// visionOS ImmersiveSpace hosting the CineUltra-style per-pixel GPU Stereo DIBR cinema screen
-/// powered by RealityKit's CameraIndexSwitch ShaderGraphMaterial (separate Left & Right eye textures).
+/// powered by RealityKit's compiled CameraIndexSwitch ShaderGraphMaterial (separate Left & Right eye textures).
 struct ImmersiveCinemaView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @State private var screenEntity: ModelEntity?
-    @State private var stereoMaterial: ShaderGraphMaterial?
     @State private var pipeline = StereoFramePipeline()
 
     var body: some View {
@@ -75,37 +75,37 @@ struct ImmersiveCinemaView: View {
                 settings: viewModel.aiSettings
             ) else { return }
 
-            var initialMat: any RealityKit.Material = UnlitMaterial(color: .black)
-            var loadedGraph: ShaderGraphMaterial?
-            do {
-                let sgm = try await ShaderGraphMaterial(
-                    named: "/Root/StereoCinemaMaterial",
-                    from: "StereoCinemaMaterial.reality",
-                    in: .main
-                )
-                loadedGraph = sgm
-                initialMat = sgm
+            let loadedGraph = await Self.loadCompiledStereoMaterial()
+            pipeline.stereoMaterial = loadedGraph
+
+            if loadedGraph != nil {
                 viewModel.statusBanner = "雙眼立體著色器已啟用（左／右眼獨立渲染）"
-            } catch {
-                viewModel.statusBanner = "立體材質載入失敗：\(error.localizedDescription)"
+            } else {
+                viewModel.statusBanner = "警告：立體著色器未載入，已退回單眼模式"
             }
 
+            let initialMat: any RealityKit.Material = loadedGraph ?? UnlitMaterial(color: .black)
             let entity = ModelEntity(mesh: mesh, materials: [initialMat])
             content.add(entity)
             self.screenEntity = entity
-            self.stereoMaterial = loadedGraph
 
-            pipeline.synthesizer.onStereoTexturesCreated = { [weak entity] leftRes, rightRes in
-                if var sgm = self.stereoMaterial {
-                    try? sgm.setParameter(name: "LeftTexture", value: .textureResource(leftRes))
-                    try? sgm.setParameter(name: "RightTexture", value: .textureResource(rightRes))
-                    self.stereoMaterial = sgm
-                    entity?.model?.materials = [sgm]
-                } else {
-                    var fallback = UnlitMaterial()
-                    fallback.color = .init(tint: .white, texture: .init(leftRes))
-                    entity?.model?.materials = [fallback]
+            let pipe = pipeline
+            pipe.synthesizer.onStereoTexturesCreated = { [weak entity, weak pipe] leftRes, rightRes in
+                guard let pipe else { return }
+                if var sgm = pipe.stereoMaterial {
+                    do {
+                        try sgm.setParameter(name: "LeftTexture", value: .textureResource(leftRes))
+                        try sgm.setParameter(name: "RightTexture", value: .textureResource(rightRes))
+                        pipe.stereoMaterial = sgm
+                        entity?.model?.materials = [sgm]
+                        return
+                    } catch {
+                        // Fall through to fallback if parameter binding fails
+                    }
                 }
+                var fallback = UnlitMaterial()
+                fallback.color = .init(tint: .white, texture: .init(leftRes))
+                entity?.model?.materials = [fallback]
             }
 
             viewModel.mpvEngine.attachRealityKitMode()
@@ -143,5 +143,37 @@ struct ImmersiveCinemaView: View {
                 settings: viewModel.aiSettings
               ) else { return }
         entity.model?.mesh = mesh
+    }
+
+    /// Loads the realitytool-compiled StereoCinemaMaterial.reality archive and extracts its
+    /// CameraIndexSwitch ShaderGraphMaterial from the MaterialCarrier entity.
+    private static func loadCompiledStereoMaterial() async -> ShaderGraphMaterial? {
+        if let url = Bundle.main.url(forResource: "StereoCinemaMaterial", withExtension: "reality"),
+           let root = try? await Entity(contentsOf: url) {
+            if let mat = findShaderGraphMaterial(in: root) {
+                return mat
+            }
+        }
+        if let sgm = try? await ShaderGraphMaterial(
+            named: "/Root/StereoCinemaMaterial",
+            from: "StereoCinemaMaterial.usda",
+            in: .main
+        ) {
+            return sgm
+        }
+        return nil
+    }
+
+    private static func findShaderGraphMaterial(in entity: Entity) -> ShaderGraphMaterial? {
+        if let model = entity as? ModelEntity,
+           let mat = model.model?.materials.compactMap({ $0 as? ShaderGraphMaterial }).first {
+            return mat
+        }
+        for child in entity.children {
+            if let found = findShaderGraphMaterial(in: child) {
+                return found
+            }
+        }
+        return nil
     }
 }

@@ -258,19 +258,7 @@ struct ContentView: View {
 
     private var playbackControlBar: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Text(SpatialPlayerViewModel.formatTime(viewModel.currentTimeSec))
-                    .font(.caption.monospacedDigit())
-                Slider(
-                    value: Binding(
-                        get: { viewModel.currentTimeSec },
-                        set: { viewModel.seek(to: $0) }
-                    ),
-                    in: 0...max(1.0, viewModel.durationSec)
-                )
-                Text(SpatialPlayerViewModel.formatTime(viewModel.durationSec))
-                    .font(.caption.monospacedDigit())
-            }
+            PlaybackTimelineBar(viewModel: viewModel)
 
             HStack(spacing: 16) {
                 Button { viewModel.seekRelative(-10) } label: {
@@ -368,6 +356,28 @@ struct ContentView: View {
                 await dismissImmersiveSpace()
                 viewModel.isImmersiveSpaceOpen = false
             }
+        }
+    }
+}
+
+/// Isolated timeline view so periodic playback time updates only re-render the slider,
+/// never invalidating the parent ContentView or flickering open Audio/Subtitle/Speed menus.
+private struct PlaybackTimelineBar: View {
+    @Bindable var viewModel: SpatialPlayerViewModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(SpatialPlayerViewModel.formatTime(viewModel.currentTimeSec))
+                .font(.caption.monospacedDigit())
+            Slider(
+                value: Binding(
+                    get: { viewModel.currentTimeSec },
+                    set: { viewModel.seek(to: $0) }
+                ),
+                in: 0...max(1.0, viewModel.durationSec)
+            )
+            Text(SpatialPlayerViewModel.formatTime(viewModel.durationSec))
+                .font(.caption.monospacedDigit())
         }
     }
 }

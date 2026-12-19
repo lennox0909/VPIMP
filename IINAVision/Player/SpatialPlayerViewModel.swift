@@ -64,7 +64,10 @@ final class SpatialPlayerViewModel {
             onTimeUpdate: { [weak self] sec in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    self.currentTimeSec = sec
+                    // Throttle UI time updates to ~2Hz so SwiftUI menus/popovers never flicker or lose gaze focus
+                    if abs(sec - self.currentTimeSec) >= 0.5 || sec < self.currentTimeSec {
+                        self.currentTimeSec = sec
+                    }
                     if self.durationSec > 0, abs(sec - self.lastSavedSec) >= 5.0 {
                         self.lastSavedSec = sec
                         self.persistCurrentState()
