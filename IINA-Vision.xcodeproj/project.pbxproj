@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		015B3DA5091FFB936C2B85E8 /* CoreML.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4AD451234174A1AF14974DC4 /* CoreML.framework */; };
 		1AEBC74D5EC03A1CDDAACF26 /* SpatialCinemaMeshBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07AB4948AD42717C12D98257 /* SpatialCinemaMeshBuilder.swift */; };
+		2892A9A64BE0C78F46164495 /* DepthAnythingV2SmallF16.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */; };
 		4F162DFB79360C62EB1E53B1 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 609446CE315EEF2148308C8E /* CoreVideo.framework */; };
 		6712F313EA4F2C41FFFDB941 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 226CAD447EEC63168C0111AA /* Accelerate.framework */; };
 		7DFE550B68BA42F48BFD7606 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 233364C0F639D4128B1DE35B /* Metal.framework */; };
@@ -43,6 +44,7 @@
 		609446CE315EEF2148308C8E /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
 		83E643168CA953CA9F6EC682 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveCinemaView.swift; sourceTree = "<group>"; };
+		D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */ = {isa = PBXFileReference; path = DepthAnythingV2SmallF16.mlpackage; sourceTree = "<group>"; };
 		EEB24051A521D4732A0D1492 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -83,10 +85,27 @@
 				A5A14681D359A4AFC8AC7AD4 /* AI */,
 				E909D8BFA1E7025B0D7437E4 /* Models */,
 				DC4232CFA4839A5D36AE8E76 /* Player */,
+				7E9EA7F4DF0C978148FF0B83 /* Resources */,
 				8CEEA608DD5549C03B402A1F /* Spatial */,
 				430D5C360E474524A1388FEA /* Views */,
 			);
 			path = IINAVision;
+			sourceTree = "<group>";
+		};
+		7E9EA7F4DF0C978148FF0B83 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				87164D2E86E6A1D9C4327B0D /* Models */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		87164D2E86E6A1D9C4327B0D /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */,
+			);
+			path = Models;
 			sourceTree = "<group>";
 		};
 		8CEEA608DD5549C03B402A1F /* Spatial */ = {
@@ -212,6 +231,7 @@
 			files = (
 				FE7C41888942C1D501BBF6D2 /* AIDepthEstimator.swift in Sources */,
 				B993AEEA637184AB374BF899 /* ContentView.swift in Sources */,
+				2892A9A64BE0C78F46164495 /* DepthAnythingV2SmallF16.mlpackage in Sources */,
 				A1CD3C89B6D7E0DCAA3E0B22 /* IINAVisionApp.swift in Sources */,
 				95A7AB926C5CDB2BE0510E05 /* ImmersiveCinemaView.swift in Sources */,
 				1AEBC74D5EC03A1CDDAACF26 /* SpatialCinemaMeshBuilder.swift in Sources */,
