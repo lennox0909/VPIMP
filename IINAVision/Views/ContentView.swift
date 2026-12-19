@@ -11,6 +11,8 @@ struct ContentView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var selectedTab: VisionMainTab = .player
@@ -43,7 +45,10 @@ struct ContentView: View {
             .tag(VisionMainTab.history)
         }
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
-            Task { await syncImmersiveSpace(for: viewModel.viewingMode) }
+            Task { await syncDisplaySurface() }
+        }
+        .onChange(of: viewModel.aiSettings.useSystemEnvironment) { _, _ in
+            Task { await syncDisplaySurface() }
         }
         .onChange(of: viewModel.aiSettings) { _, _ in
             viewModel.persistCurrentState()
@@ -55,6 +60,7 @@ struct ContentView: View {
             if newPhase == .background {
                 viewModel.isControlWindowOpen = false
                 viewModel.stopPlaybackAndSave()
+                dismissWindow(id: IINAVisionApp.stereoWindowID)
             } else if newPhase == .active {
                 viewModel.isControlWindowOpen = true
             }
@@ -62,6 +68,7 @@ struct ContentView: View {
         .onDisappear {
             viewModel.isControlWindowOpen = false
             viewModel.stopPlaybackAndSave()
+            dismissWindow(id: IINAVisionApp.stereoWindowID)
             Task {
                 if viewModel.isImmersiveSpaceOpen {
                     await dismissImmersiveSpace()
@@ -234,9 +241,10 @@ struct ContentView: View {
                     .background(.blue.opacity(0.18), in: Capsule())
             }
 
-            HStack(spacing: 20) {
+            HStack(spacing: 16) {
                 Toggle("AI 即時 2D → 3D 景深", isOn: $viewModel.aiSettings.isAIEnabled)
-                Toggle("暗房環境調光", isOn: $viewModel.aiSettings.dimSurroundings)
+                Toggle("原生環境（月球／旋鈕）", isOn: $viewModel.aiSettings.useSystemEnvironment)
+                Toggle("暗房調光", isOn: $viewModel.aiSettings.dimSurroundings)
             }
 
             Divider()
@@ -413,16 +421,36 @@ struct ContentView: View {
 
     private func switchViewingMode(to mode: SpatialViewingMode) async {
         viewModel.viewingMode = mode
+        // Curved IMAX & 180° Dome require ImmersiveSpace; Planar cinema can use Native Environment (Moon + Crown)
+        if mode != .aiStereo3D {
+            viewModel.aiSettings.useSystemEnvironment = false
+        }
         viewModel.persistCurrentState()
-        await syncImmersiveSpace(for: mode)
+        await syncDisplaySurface()
     }
 
-    private func syncImmersiveSpace(for mode: SpatialViewingMode) async {
+    private func syncDisplaySurface() async {
         guard viewModel.currentURL != nil else { return }
-        if !viewModel.isImmersiveSpaceOpen {
-            let result = await openImmersiveSpace(id: IINAVisionApp.immersiveSpaceID)
-            if case .opened = result {
-                viewModel.isImmersiveSpaceOpen = true
+        let wantNativeWindow = viewModel.aiSettings.useSystemEnvironment && viewModel.viewingMode == .aiStereo3D
+
+        if wantNativeWindow {
+            if viewModel.isImmersiveSpaceOpen {
+                await dismissImmersiveSpace()
+                viewModel.isImmersiveSpaceOpen = false
+            }
+            if !viewModel.isStereoWindowOpen {
+                openWindow(id: IINAVisionApp.stereoWindowID)
+            }
+        } else {
+            if viewModel.isStereoWindowOpen {
+                dismissWindow(id: IINAVisionApp.stereoWindowID)
+                viewModel.isStereoWindowOpen = false
+            }
+            if !viewModel.isImmersiveSpaceOpen {
+                let result = await openImmersiveSpace(id: IINAVisionApp.immersiveSpaceID)
+                if case .opened = result {
+                    viewModel.isImmersiveSpaceOpen = true
+                }
             }
         }
     }

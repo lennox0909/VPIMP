@@ -29,6 +29,7 @@ final class SpatialPlayerViewModel {
 
     var viewingMode: SpatialViewingMode = .aiStereo3D
     var isImmersiveSpaceOpen: Bool = false
+    var isStereoWindowOpen: Bool = false
     var isControlWindowOpen: Bool = true
     var aiSettings = AIDepthSettings()
 
@@ -484,7 +485,7 @@ final class SpatialPlayerViewModel {
     }
 
     private func sampleCurrentFrameForDepth() {
-        guard isImmersiveSpaceOpen,
+        guard (isImmersiveSpaceOpen || isStereoWindowOpen),
               aiSettings.isAIEnabled,
               let latest = activeLatestPixelBuffer(),
               latest.serial != lastDepthFrameSerial else {

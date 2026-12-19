@@ -212,7 +212,7 @@ struct ImmersiveCinemaView: View {
         }
     }
 
-    private static func loadCompiledStereoMaterial() async -> ShaderGraphMaterial? {
+    static func loadCompiledStereoMaterial() async -> ShaderGraphMaterial? {
         if let url = Bundle.main.url(forResource: "StereoCinemaMaterial", withExtension: "reality"),
            let root = try? await Entity(contentsOf: url) {
             if let mat = findShaderGraphMaterial(in: root) {
