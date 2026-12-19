@@ -67,81 +67,88 @@ struct WatchHistoryView: View {
     }
 
     private func historyCard(_ item: WatchHistoryItem) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: item.sourceType == .network ? "server.rack" : "film")
-                    .font(.title3)
-                    .foregroundStyle(item.sourceType == .network ? .green : .blue)
-                    .frame(width: 28)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                    HStack(spacing: 8) {
-                        Text(item.sourceLabel)
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.blue.opacity(0.18), in: Capsule())
-                        Text(item.updatedAt, format: .dateTime.month().day().hour().minute())
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+        ZStack(alignment: .topTrailing) {
+            Button {
+                resumeError = nil
+                Task {
+                    do {
+                        try await viewModel.resumeHistoryItem(item)
+                        onSwitchToPlayerTab()
+                    } catch {
+                        resumeError = error.localizedDescription
                     }
                 }
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: item.sourceType == .network ? "server.rack" : "film")
+                            .font(.title3)
+                            .foregroundStyle(item.sourceType == .network ? .green : .blue)
+                            .frame(width: 28)
 
-                Spacer()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.title)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(2)
+                                .padding(.trailing, 28)
+                            HStack(spacing: 8) {
+                                Text(item.sourceLabel)
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(.blue.opacity(0.18), in: Capsule())
+                                Text(item.updatedAt, format: .dateTime.month().day().hour().minute())
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
 
-                Button {
-                    viewModel.deleteHistoryItem(item)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption)
+                        Spacer(minLength: 0)
+                    }
+
+                    if item.durationSec > 0 {
+                        ProgressView(value: item.progressFraction)
+                        HStack {
+                            Text(
+                                item.isCompleted
+                                    ? "已看完 · \(SpatialPlayerViewModel.formatTime(item.durationSec))"
+                                    : "已觀看 \(SpatialPlayerViewModel.formatTime(item.positionSec)) / \(SpatialPlayerViewModel.formatTime(item.durationSec))"
+                            )
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                    }
+
+                    let s = item.settings
+                    let tags: [String] = [
+                        s.viewingMode.rawValue,
+                        s.aiSettings.isAIEnabled ? "AI 景深 \(Int(s.aiSettings.depthStrength * 100))%" : "2D 模式",
+                        abs(s.playbackRate - 1.0) > 0.01 ? String(format: "%.2gx", s.playbackRate) : nil,
+                        String(format: "%.1fm", s.aiSettings.screenDistance)
+                    ].compactMap { $0 }
+
+                    Text(tags.joined(separator: " · "))
+                        .font(.caption2)
+                        .foregroundStyle(.blue)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.borderless)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
 
-            if item.durationSec > 0 {
-                ProgressView(value: item.progressFraction)
-                HStack {
-                    Text(
-                        item.isCompleted
-                            ? "已看完 · \(SpatialPlayerViewModel.formatTime(item.durationSec))"
-                            : "已觀看 \(SpatialPlayerViewModel.formatTime(item.positionSec)) / \(SpatialPlayerViewModel.formatTime(item.durationSec))"
-                    )
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    Spacer()
-                }
+            Button {
+                viewModel.deleteHistoryItem(item)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption)
+                    .padding(8)
             }
-
-            // Saved per-video AI & spatial settings tags
-            let s = item.settings
-            let tags: [String] = [
-                s.viewingMode.rawValue,
-                s.aiSettings.isAIEnabled ? "AI 景深 \(Int(s.aiSettings.depthStrength * 100))%" : "AI 關閉",
-                abs(s.playbackRate - 1.0) > 0.01 ? String(format: "%.2gx", s.playbackRate) : nil,
-                String(format: "%.1fm", s.aiSettings.screenDistance)
-            ].compactMap { $0 }
-
-            Text(tags.joined(separator: " · "))
-                .font(.caption2)
-                .foregroundStyle(.blue)
-                .lineLimit(1)
-        }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .contentShape(RoundedRectangle(cornerRadius: 16))
-        .onTapGesture {
-            resumeError = nil
-            Task {
-                do {
-                    try await viewModel.resumeHistoryItem(item)
-                    onSwitchToPlayerTab()
-                } catch {
-                    resumeError = error.localizedDescription
-                }
-            }
+            .buttonStyle(.borderless)
+            .padding(6)
         }
     }
 }

@@ -88,7 +88,7 @@ struct ImmersiveCinemaView: View {
             pipeline.stereoMaterial = loadedGraph
 
             if loadedGraph != nil {
-                viewModel.statusBanner = "雙眼立體著色器已啟用（4K 原生硬解管線）"
+                viewModel.statusBanner = "雙眼立體著色器已啟用（1080p libmpv + GPU 立體渲染）"
             } else {
                 viewModel.statusBanner = "警告：立體著色器未載入，已退回單眼模式"
             }

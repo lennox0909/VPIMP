@@ -193,6 +193,8 @@ final class SpatialPlayerViewModel {
     }
 
     func loadLocalFile(url: URL, isSecurityScoped: Bool = true) {
+        // Save previous video's progress BEFORE switching activeMediaKey
+        persistCurrentState()
         releaseSecurityScope()
         if isSecurityScoped, url.startAccessingSecurityScopedResource() {
             securityScopedURL = url
@@ -211,6 +213,7 @@ final class SpatialPlayerViewModel {
     }
 
     func loadDirectURL(url: URL) {
+        persistCurrentState()
         releaseSecurityScope()
         activeMediaKey = "url:\(url.absoluteString)"
         activeSourceType = .url
@@ -225,6 +228,7 @@ final class SpatialPlayerViewModel {
     }
 
     func loadNetworkFile(server: NetworkServer, remotePath: String, fileName: String) async throws {
+        persistCurrentState()
         releaseSecurityScope()
         activeMediaKey = "net:\(server.id):\(remotePath)"
         activeSourceType = .network
@@ -337,7 +341,6 @@ final class SpatialPlayerViewModel {
         displayURL: URL,
         title: String
     ) {
-        persistCurrentState()
         hw4kEngine.stop()
         mpvEngine.stop()
 
@@ -373,30 +376,12 @@ final class SpatialPlayerViewModel {
 
         currentTimeSec = resumeSec
         isPlaying = true
-        usingHardware4KEngine = true
+        // Use battle-tested libmpv (MPVKit) for 100% reliable TrueHD/DTS/AC3 audio, PGS/ASS subtitles, and SMB streaming
+        usingHardware4KEngine = false
         requestedImmersiveSync &+= 1
 
-        let rate = playbackRate
-        let initAid = pendingAudioTrackId
-        let initSid = pendingSubtitleTrackId
-
-        // Primary: Native 4K lossless GPU hardware pipeline (AVSampleBufferVideoRenderer + FFmpeg)
-        hw4kEngine.load(
-            urlString: targetString,
-            httpHeaders: httpHeaders,
-            startPositionSec: resumeSec,
-            rate: rate,
-            initialAudioTrackId: initAid,
-            initialSubtitleTrackId: initSid
-        ) { [weak self] in
-            // Automatic fallback to libmpv for codecs unsupported by VideoToolbox (e.g. AV1/VP9/Annex-B)
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.usingHardware4KEngine = false
-                self.mpvEngine.attachRealityKitMode()
-                self.mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
-            }
-        }
+        mpvEngine.attachRealityKitMode()
+        mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
     }
 
     func stopPlaybackAndSave() {
