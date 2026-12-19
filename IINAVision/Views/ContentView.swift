@@ -82,20 +82,28 @@ struct ContentView: View {
     }
 
     private var playerTab: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text("IINA-Leno")
-                            .font(.title.bold())
+                            .font(.title2.bold())
                         Text("visionOS AI 3D")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(.blue.opacity(0.22), in: Capsule())
+                        if let banner = viewModel.statusBanner {
+                            Text(banner)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 3)
+                                .background(.blue.opacity(0.22), in: Capsule())
+                                .lineLimit(1)
+                        }
                     }
                     Text(viewModel.videoTitle)
-                        .font(.subheadline)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -108,6 +116,7 @@ struct ContentView: View {
                     Label("開啟影片檔", systemImage: "folder")
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.small)
 
                 Button {
                     showURLSheet = true
@@ -115,59 +124,62 @@ struct ContentView: View {
                     Label("串流網址", systemImage: "network")
                 }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
             }
+            .fixedSize(horizontal: false, vertical: true)
 
-            if let banner = viewModel.statusBanner {
-                Text(banner)
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(.blue.opacity(0.22), in: Capsule())
-            }
-
-            // 4-mode Spatial & AI 3D Mode Switcher
+            // 4-mode Spatial & AI 3D Mode Switcher (always pinned & fully clickable)
             HStack(spacing: 10) {
                 ForEach(SpatialViewingMode.allCases) { mode in
                     let selected = viewModel.viewingMode == mode
                     Button {
                         Task { await switchViewingMode(to: mode) }
                     } label: {
-                        VStack(spacing: 6) {
+                        HStack(spacing: 8) {
                             Image(systemName: mode.systemImage)
-                                .font(.title3)
+                                .font(.callout)
                             Text(mode.rawValue)
-                                .font(.caption.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 8)
                         .background(
-                            selected ? Color.blue.opacity(0.28) : Color.white.opacity(0.06),
-                            in: RoundedRectangle(cornerRadius: 14)
+                            selected ? Color.blue.opacity(0.30) : Color.white.opacity(0.07),
+                            in: RoundedRectangle(cornerRadius: 12)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 14)
+                            RoundedRectangle(cornerRadius: 12)
                                 .stroke(selected ? Color.blue : Color.clear, lineWidth: 1.5)
                         )
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
 
             if viewModel.currentURL == nil {
                 emptyStateView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewModel.viewingMode == .window2D {
                 MpvVideoSurfaceView(engine: viewModel.mpvEngine)
-                    .frame(minHeight: 340)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
             } else {
-                immersiveStatusPanel
+                ScrollView(.vertical, showsIndicators: true) {
+                    immersiveStatusPanel
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
             }
 
             if viewModel.currentURL != nil {
                 playbackControlBar
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(24)
+        .padding(20)
     }
 
     private var emptyStateView: some View {
@@ -192,7 +204,7 @@ struct ContentView: View {
     }
 
     private var immersiveStatusPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(viewModel.viewingMode.rawValue, systemImage: viewModel.viewingMode.systemImage)
                     .font(.headline)
@@ -204,36 +216,41 @@ struct ContentView: View {
                     .background(.blue.opacity(0.18), in: Capsule())
             }
 
-            Text(viewModel.viewingMode.subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 20) {
+                Toggle("AI 即時 2D → 3D 景深", isOn: $viewModel.aiSettings.isAIEnabled)
+                Toggle("暗房環境調光", isOn: $viewModel.aiSettings.dimSurroundings)
+            }
 
             Divider()
 
-            Toggle("啟用 AI 即時 2D → 3D 景深轉換", isOn: $viewModel.aiSettings.isAIEnabled)
-
-            HStack(spacing: 24) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("3D 立體景深強度：\(Int(viewModel.aiSettings.depthStrength * 100))%")
                         .font(.caption)
                     Slider(value: $viewModel.aiSettings.depthStrength, in: 0...1)
                         .disabled(!viewModel.aiSettings.isAIEnabled)
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("焦點平面（出屏／入屏）：\(Int(viewModel.aiSettings.convergence * 100))%")
                         .font(.caption)
                     Slider(value: $viewModel.aiSettings.convergence, in: 0...1)
                         .disabled(!viewModel.aiSettings.isAIEnabled)
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
+                        .font(.caption)
+                    Slider(value: $viewModel.aiSettings.temporalSmoothing, in: 0.1...0.9)
+                        .disabled(!viewModel.aiSettings.isAIEnabled)
+                }
             }
 
-            HStack(spacing: 24) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 20) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(String(format: "銀幕距離：%.1f 公尺", viewModel.aiSettings.screenDistance))
                         .font(.caption)
                     Slider(value: $viewModel.aiSettings.screenDistance, in: 2.0...6.0)
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(String(format: "銀幕尺寸：%.1fx", viewModel.aiSettings.screenScale))
                         .font(.caption)
                     Slider(value: $viewModel.aiSettings.screenScale, in: 0.6...1.8)
@@ -272,38 +289,27 @@ struct ContentView: View {
                 }
 
                 HStack(spacing: 20) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("仰角（天花板）：\(Int(viewModel.aiSettings.screenPitchDegrees))°")
                             .font(.caption)
                         Slider(value: $viewModel.aiSettings.screenPitchDegrees, in: -30...90)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text("水平方位：\(Int(viewModel.aiSettings.screenYawDegrees))°")
                             .font(.caption)
                         Slider(value: $viewModel.aiSettings.screenYawDegrees, in: -180...180)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(String(format: "高度微調：%+.2f m", viewModel.aiSettings.screenVerticalOffset))
                             .font(.caption)
                         Slider(value: $viewModel.aiSettings.screenVerticalOffset, in: -1.0...1.5)
                     }
                 }
             }
-
-            HStack(spacing: 24) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("AI 景深防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
-                        .font(.caption)
-                    Slider(value: $viewModel.aiSettings.temporalSmoothing, in: 0.1...0.9)
-                        .disabled(!viewModel.aiSettings.isAIEnabled)
-                }
-                Toggle("暗房環境調光", isOn: $viewModel.aiSettings.dimSurroundings)
-                    .frame(maxWidth: 200)
-            }
         }
-        .padding(20)
+        .padding(16)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private var playbackControlBar: some View {

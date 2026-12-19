@@ -11,7 +11,7 @@ struct IINAVisionApp: App {
         WindowGroup {
             ContentView(viewModel: viewModel)
         }
-        .defaultSize(width: 920, height: 680)
+        .defaultSize(width: 960, height: 740)
 
         ImmersiveSpace(id: Self.immersiveSpaceID) {
             ImmersiveCinemaView(viewModel: viewModel)
