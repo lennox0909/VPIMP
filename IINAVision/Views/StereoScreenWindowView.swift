@@ -1,12 +1,45 @@
 import RealityKit
 import SwiftUI
+import UIKit
 import simd
 
-/// Native visionOS 3D Stereo Cinema Window (`WindowGroup`).
-/// Hosts BOTH Planar Cinema (`平面巨幕`) and Curved IMAX (`弧形巨幕`) right inside the native window so:
-/// 1. Apple's native System Environments (Moon / Mt. Hood / Yosemite) & Digital Crown immersion are ALWAYS built-in.
-/// 2. Switching between Planar and Curved is instantaneous (never turns black).
-/// 3. Native 4-corner resize handles & bottom drag bar work out of the box with edge-to-edge zero-gap framing.
+/// Captures the exact `UIWindowScene` owning `StereoScreenWindowView` so geometry & aspect-ratio updates
+/// target ONLY the playback window (never the Control UI window).
+private struct WindowSceneAccessor: UIViewRepresentable {
+    let onSceneResolved: (UIWindowScene) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = SceneProbeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.onSceneResolved = onSceneResolved
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if let probe = uiView as? SceneProbeView {
+            probe.onSceneResolved = onSceneResolved
+            if let ws = probe.window?.windowScene {
+                onSceneResolved(ws)
+            }
+        }
+    }
+
+    private final class SceneProbeView: UIView {
+        var onSceneResolved: ((UIWindowScene) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let ws = window?.windowScene {
+                onSceneResolved?(ws)
+            }
+        }
+    }
+}
+
+/// Native visionOS 3D Stereo Cinema Window (`WindowGroup` with `.windowStyle(.plain)`).
+/// - Completely transparent background (zero grey glass, zero black borders)
+/// - Automatically locks & updates the window's aspect ratio to match every video (`resizingRestrictions: .uniform`)
+/// - Hosts BOTH Planar Cinema (`平面巨幕`) and Curved IMAX (`弧形巨幕`) with native Moon Environment & Digital Crown built-in.
 struct StereoScreenWindowView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.dismissWindow) private var dismissWindow
@@ -14,11 +47,21 @@ struct StereoScreenWindowView: View {
     @State private var pipeline = StereoFramePipeline()
     @State private var lastProxySize: Size3D = .zero
     @State private var builtMode: SpatialViewingMode = .aiStereo3D
+    @State private var playbackWindowScene: UIWindowScene?
 
     var body: some View {
         ZStack {
-            // Pure black cinema backing eliminates the grey translucent glass margin around the video
-            Color.black
+            // Completely transparent background that still accepts native corner resize hit-testing
+            Color.clear
+                .contentShape(Rectangle())
+
+            WindowSceneAccessor { ws in
+                if playbackWindowScene !== ws {
+                    playbackWindowScene = ws
+                    syncWindowAspectRatio(to: viewModel.videoAspectRatio, on: ws)
+                }
+            }
+            .frame(width: 1, height: 1)
 
             GeometryReader3D { proxy in
                 RealityView { content in
@@ -85,8 +128,11 @@ struct StereoScreenWindowView: View {
                 .onChange(of: proxy.size) { _, newSize in
                     lastProxySize = newSize
                 }
-                .onChange(of: viewModel.videoAspectRatio) { _, _ in
+                .onChange(of: viewModel.videoAspectRatio) { _, newAspect in
                     lastProxySize = proxy.size
+                    if let ws = playbackWindowScene {
+                        syncWindowAspectRatio(to: newAspect, on: ws)
+                    }
                 }
                 .onChange(of: viewModel.viewingMode) { _, _ in
                     lastProxySize = proxy.size
@@ -109,10 +155,23 @@ struct StereoScreenWindowView: View {
         }
     }
 
+    private func syncWindowAspectRatio(to aspect: Float, on ws: UIWindowScene) {
+        let safeAspect = CGFloat(max(0.4, min(3.5, aspect)))
+        let existingW = ws.windows.first?.bounds.width ?? 1440
+        let currentW = max(720, existingW)
+        let targetH = max(300, currentW / safeAspect)
+        ws.requestGeometryUpdate(
+            .Vision(
+                size: CGSize(width: currentW, height: targetH),
+                resizingRestrictions: .uniform
+            )
+        ) { _ in }
+    }
+
     private static func fitSize(container: SIMD3<Float>, aspect: Float) -> (width: Float, height: Float) {
         let maxW = max(0.25, container.x)
         let maxH = max(0.15, container.y)
-        let safeAspect = max(0.5, min(3.0, aspect))
+        let safeAspect = max(0.4, min(3.5, aspect))
         if maxW / maxH > safeAspect {
             return (maxH * safeAspect, maxH)
         } else {
@@ -126,10 +185,9 @@ struct StereoScreenWindowView: View {
             return MeshResource.generatePlane(width: 1.0, height: 1.0)
         }
 
-        // Gentle concave curved IMAX arc normalized to width = 1.0, height = 1.0
         let gw = 40
         let gh = 20
-        let arcDepth: Float = 0.085 // Subtle theater curve that wraps cleanly toward the viewer
+        let arcDepth: Float = 0.085
 
         var positions = [SIMD3<Float>]()
         positions.reserveCapacity(gw * gh)
@@ -142,9 +200,8 @@ struct StereoScreenWindowView: View {
             let texV = 1.0 - v
             for gx in 0..<gw {
                 let u = Float(gx) / Float(gw - 1)
-                let nx = (u - 0.5) * 2.0 // -1 ... +1
+                let nx = (u - 0.5) * 2.0
                 let x = u - 0.5
-                // Concave curve: edges come forward (+Z) toward viewer, center recedes slightly
                 let z = (nx * nx - 0.5) * arcDepth
                 positions.append(SIMD3<Float>(x, y, z))
                 uvs.append(SIMD2<Float>(u, texV))
