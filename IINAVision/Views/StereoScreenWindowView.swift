@@ -66,6 +66,9 @@ struct StereoScreenWindowView: View {
         .onDisappear {
             pipeline.stop(viewModel: viewModel)
             viewModel.isStereoWindowOpen = false
+            if !viewModel.isSwitchingDisplaySurface {
+                viewModel.stopPlaybackAndSave()
+            }
         }
         .onChange(of: viewModel.isControlWindowOpen) { _, isOpen in
             if !isOpen {

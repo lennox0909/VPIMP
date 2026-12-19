@@ -31,6 +31,7 @@ final class SpatialPlayerViewModel {
     var isImmersiveSpaceOpen: Bool = false
     var isStereoWindowOpen: Bool = false
     var isControlWindowOpen: Bool = true
+    var isSwitchingDisplaySurface: Bool = false
     var aiSettings = AIDepthSettings()
 
     // Watch history & active media metadata

@@ -188,6 +188,9 @@ struct ImmersiveCinemaView: View {
         .onDisappear {
             pipeline.stop(viewModel: viewModel)
             viewModel.isImmersiveSpaceOpen = false
+            if !viewModel.isSwitchingDisplaySurface {
+                viewModel.stopPlaybackAndSave()
+            }
         }
         .onChange(of: viewModel.isControlWindowOpen) { _, isOpen in
             if !isOpen {

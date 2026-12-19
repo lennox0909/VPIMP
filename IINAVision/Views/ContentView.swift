@@ -374,6 +374,15 @@ struct ContentView: View {
         guard viewModel.currentURL != nil else { return }
         let wantNativeWindow = viewModel.aiSettings.useSystemEnvironment && viewModel.viewingMode == .aiStereo3D
 
+        viewModel.isSwitchingDisplaySurface = true
+        defer {
+            Task { @MainActor in
+                // Keep flag briefly so SwiftUI's async onDisappear of the old surface doesn't stop playback
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                viewModel.isSwitchingDisplaySurface = false
+            }
+        }
+
         if wantNativeWindow {
             if viewModel.isImmersiveSpaceOpen {
                 await dismissImmersiveSpace()
