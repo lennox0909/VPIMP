@@ -140,6 +140,15 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     // MARK: - Playback Controls
 
     func load(urlString: String, httpHeaders: [String: String] = [:], startPositionSec: Double = 0.0) {
+        // Clear previous video's pixel buffer dimensions so the new video never inherits the old aspect ratio
+        frameState.withLock { state in
+            state.width = 0
+            state.height = 0
+            state.buffers.removeAll()
+            state.latestBuffer = nil
+            state.writeIndex = 0
+        }
+
         mpvQueue.async { [weak self] in
             guard let self else { return }
             self.currentTargetURL = urlString
@@ -351,10 +360,11 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_observe_property(handle, 1, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 2, "duration", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 3, "pause", MPV_FORMAT_FLAG)
-        mpv_observe_property(handle, 4, "video-params/w", MPV_FORMAT_INT64)
-        mpv_observe_property(handle, 5, "video-params/h", MPV_FORMAT_INT64)
+        mpv_observe_property(handle, 4, "video-params/dw", MPV_FORMAT_INT64)
+        mpv_observe_property(handle, 5, "video-params/dh", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 6, "aid", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 7, "sid", MPV_FORMAT_INT64)
+        mpv_observe_property(handle, 8, "video-params/aspect", MPV_FORMAT_DOUBLE)
 
         let wakeupCtx = Unmanaged.passUnretained(self).toOpaque()
         mpv_set_wakeup_callback(handle, { rawCtx in
@@ -454,7 +464,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                 if prop.format == MPV_FORMAT_FLAG, let val = prop.data?.assumingMemoryBound(to: Int32.self).pointee {
                     cbs.onPauseUpdate?(val != 0)
                 }
-            case "video-params/w", "video-params/h":
+            case "video-params/dw", "video-params/dh", "video-params/aspect":
                 refreshVideoDimensions(handle: handle)
             case "aid", "sid":
                 refreshTrackList(handle: handle)
@@ -468,18 +478,31 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     }
 
     private func refreshVideoDimensions(handle: OpaquePointer) {
-        var w: Int64 = 0
-        var h: Int64 = 0
-        mpv_get_property(handle, "video-params/w", MPV_FORMAT_INT64, &w)
-        mpv_get_property(handle, "video-params/h", MPV_FORMAT_INT64, &h)
-        guard w > 0, h > 0 else { return }
+        var dw: Int64 = 0
+        var dh: Int64 = 0
+        mpv_get_property(handle, "video-params/dw", MPV_FORMAT_INT64, &dw)
+        mpv_get_property(handle, "video-params/dh", MPV_FORMAT_INT64, &dh)
+        if dw <= 0 || dh <= 0 {
+            mpv_get_property(handle, "video-params/w", MPV_FORMAT_INT64, &dw)
+            mpv_get_property(handle, "video-params/h", MPV_FORMAT_INT64, &dh)
+        }
+        guard dw > 0, dh > 0 else { return }
 
-        // Native 1080p Full HD render target (1:1 lossless for 1080p BluRay; fast GPU stereo DIBR)
+        var displayAspect: Double = Double(dw) / Double(dh)
+        var mpvAspect: Double = 0
+        if mpv_get_property(handle, "video-params/aspect", MPV_FORMAT_DOUBLE, &mpvAspect) >= 0,
+           mpvAspect.isFinite, mpvAspect > 0.2, mpvAspect < 5.0 {
+            displayAspect = mpvAspect
+        }
+
+        // Native 1080p Full HD render target matching the exact display aspect ratio
         let maxW = 1920.0
         let maxH = 1080.0
-        let scale = min(1.0, min(maxW / Double(w), maxH / Double(h)))
-        let targetW = max(2, (Int(Double(w) * scale) / 2) * 2)
-        let targetH = max(2, (Int(Double(h) * scale) / 2) * 2)
+        let baseH = Double(dh)
+        let baseW = baseH * displayAspect
+        let scale = min(1.0, min(maxW / baseW, maxH / baseH))
+        let targetW = max(2, (Int(baseW * scale) / 2) * 2)
+        let targetH = max(2, (Int(baseH * scale) / 2) * 2)
 
         frameState.withLock { state in
             if state.width != targetW || state.height != targetH {
@@ -491,7 +514,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
 
         let cbs = callbackLock.withLock { $0 }
-        cbs.onVideoSizeUpdate?(Int(w), Int(h))
+        cbs.onVideoSizeUpdate?(targetW, targetH)
     }
 
     private func refreshTrackList(handle: OpaquePointer) {

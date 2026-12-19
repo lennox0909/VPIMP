@@ -68,6 +68,10 @@ struct StereoScreenWindowView: View {
             .onChange(of: proxy.size) { _, newSize in
                 lastProxySize = newSize
             }
+            .onChange(of: viewModel.videoAspectRatio) { _, _ in
+                // Trigger RealityView update when a new video reports a different aspect ratio
+                lastProxySize = proxy.size
+            }
         }
         .ignoresSafeArea()
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
