@@ -9,6 +9,7 @@ import Libavutil
 import Libswresample
 import QuartzCore
 import UIKit
+import VideoToolbox
 import os
 
 struct ActiveSubtitleOverlay: Equatable, @unchecked Sendable {
@@ -18,11 +19,12 @@ struct ActiveSubtitleOverlay: Equatable, @unchecked Sendable {
 }
 
 /// Native 4K lossless GPU hardware playback engine for Apple Vision Pro:
-/// - Demuxes MKV / MP4 / MOV / TS / M2TS via FFmpeg `Libavformat`
-/// - Feeds H.264 / HEVC (8-bit SDR & 10-bit HDR10) directly to Apple `AVSampleBufferVideoRenderer`
-///   for 0% CPU hardware VideoToolbox decoding into GPU-resident IOSurface CVPixelBuffers (NV12 / P010)
+/// - Demuxes MKV / MP4 / MOV via FFmpeg `Libavformat`
+/// - Hardware-decodes H.264 / HEVC (8-bit SDR & 10-bit HDR10, up to 4K 3840x2160) via Apple
+///   `VideoToolbox` (`VTDecompressionSession`) directly into GPU-resident IOSurface CVPixelBuffers
+///   (NV12 / P010) with B-frame PTS reordering and ZERO CPU video conversion
 /// - Decodes TrueHD 7.1 Atmos / DTS / AC-3 / EAC-3 / FLAC / AAC via `Libavcodec` + `Libswresample`
-///   into `AVSampleBufferAudioRenderer`, hardware-synced via `AVSampleBufferRenderSynchronizer`
+///   into `AVSampleBufferAudioRenderer`, synced via `AVSampleBufferRenderSynchronizer`
 /// - Decodes embedded ASS / SRT text and BluRay HDMV PGS bitmap subtitles via `Libavcodec`.
 final class Native4KHardwareEngine: @unchecked Sendable {
 
@@ -37,8 +39,12 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         var onError: (@Sendable (String) -> Void)?
     }
 
+    private struct DecodedVideoFrame: @unchecked Sendable {
+        let ptsSec: Double
+        let buffer: SendablePixelBuffer
+    }
+
     private let synchronizer = AVSampleBufferRenderSynchronizer()
-    private let videoRenderer = AVSampleBufferVideoRenderer()
     private let audioRenderer = AVSampleBufferAudioRenderer()
 
     private let demuxQueue = DispatchQueue(label: "io.iina.vision.hw4k.demux", qos: .userInitiated)
@@ -53,8 +59,8 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         var pendingSeekSec: Double?
         var pendingAudioStreamIndex: Int32?
         var pendingSubtitleStreamIndex: Int32?
+        var frameQueue: [DecodedVideoFrame] = []
         var latestBuffer: SendablePixelBuffer?
-        var latestSurfaceID: UInt32 = 0
         var frameSerial: UInt64 = 0
         var durationSec: Double = 0
         var currentSubtitle: ActiveSubtitleOverlay?
@@ -62,15 +68,12 @@ final class Native4KHardwareEngine: @unchecked Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: RuntimeState())
     private var displayTimer: DispatchSourceTimer?
-
-    // Map 1-based track IDs (matching MediaTrackInfo) to FFmpeg stream indices
     private let streamMapLock = OSAllocatedUnfairLock(initialState: (audio: [Int: Int32](), sub: [Int: Int32]()))
 
     init() {
         configureAudioSession()
-        synchronizer.addRenderer(videoRenderer)
         synchronizer.addRenderer(audioRenderer)
-        startDisplayPollLoop()
+        startPresentationLoop()
     }
 
     deinit {
@@ -102,7 +105,7 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         return (wrapped.buffer, serial)
     }
 
-    /// Probes & starts hardware 4K playback. Calls `onFallbackNeeded` if the codec is unsupported by VideoToolbox.
+    /// Probes & starts hardware 4K playback. Calls `onFallbackNeeded` if codec/container is unsupported by VideoToolbox.
     func load(
         urlString: String,
         httpHeaders: [String: String] = [:],
@@ -120,13 +123,14 @@ final class Native4KHardwareEngine: @unchecked Sendable {
             s.pendingSeekSec = nil
             s.pendingAudioStreamIndex = nil
             s.pendingSubtitleStreamIndex = nil
+            s.frameQueue.removeAll()
             s.latestBuffer = nil
-            s.latestSurfaceID = 0
             s.currentSubtitle = nil
             return s.generation
         }
 
-        flushRenderers(to: startPositionSec, rate: 0.0)
+        audioRenderer.flush()
+        synchronizer.setRate(0.0, time: CMTime(seconds: max(0, startPositionSec), preferredTimescale: 600))
 
         demuxQueue.async { [weak self] in
             self?.runDemuxSession(
@@ -147,14 +151,14 @@ final class Native4KHardwareEngine: @unchecked Sendable {
             return paused ? 0.0 : s.desiredRate
         }
         synchronizer.rate = rate
-        let cbs = callbackLock.withLock { $0 }
-        cbs.onPauseUpdate?(paused)
+        callbackLock.withLock { $0 }.onPauseUpdate?(paused)
     }
 
     func seek(to seconds: Double) {
         let clamped = max(0, seconds)
         state.withLock { s in
             s.pendingSeekSec = clamped
+            s.frameQueue.removeAll()
             s.currentSubtitle = nil
         }
         callbackLock.withLock { $0 }.onSubtitleUpdate?(nil)
@@ -189,16 +193,16 @@ final class Native4KHardwareEngine: @unchecked Sendable {
             s.generation &+= 1
             s.isRunning = false
             s.isPaused = true
+            s.frameQueue.removeAll()
             s.latestBuffer = nil
             s.currentSubtitle = nil
         }
         synchronizer.rate = 0.0
-        videoRenderer.flush(removingDisplayedImage: true)
         audioRenderer.flush()
         callbackLock.withLock { $0 }.onSubtitleUpdate?(nil)
     }
 
-    // MARK: - Private Setup & 60Hz Display Poll
+    // MARK: - Private Audio Session & 60Hz Presentation Clock
 
     private func configureAudioSession() {
         demuxQueue.async {
@@ -208,57 +212,45 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         }
     }
 
-    private func flushRenderers(to seconds: Double, rate: Float) {
-        videoRenderer.flush(removingDisplayedImage: false)
-        audioRenderer.flush()
-        let cm = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        synchronizer.setRate(rate, time: cm)
-    }
-
-    private func startDisplayPollLoop() {
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "io.iina.vision.hw4k.poll", qos: .userInteractive))
-        timer.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(2))
+    private func startPresentationLoop() {
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "io.iina.vision.hw4k.present", qos: .userInteractive))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(8), leeway: .milliseconds(1))
         var tickCount = 0
+
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            let running = self.state.withLock { $0.isRunning }
-            guard running else { return }
+            let nowSec = self.synchronizer.currentTime().seconds
+            guard nowSec.isFinite else { return }
 
-            if let pb = self.videoRenderer.displayedPixelBuffer() {
-                let surfaceID: UInt32
-                if let ioSurf = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() {
-                    surfaceID = IOSurfaceGetID(ioSurf)
-                } else {
-                    surfaceID = 0
+            let nextFrame: SendablePixelBuffer? = self.state.withLock { s in
+                guard s.isRunning, !s.frameQueue.isEmpty else { return nil }
+                // Present the latest frame whose PTS <= audio/master clock (drop stale frames cleanly)
+                var chosen: DecodedVideoFrame?
+                while let first = s.frameQueue.first, first.ptsSec <= nowSec + 0.008 {
+                    chosen = s.frameQueue.removeFirst()
                 }
-
-                let wrapped = SendablePixelBuffer(buffer: pb)
-                let isNew = self.state.withLock { s -> Bool in
-                    if surfaceID != 0 && surfaceID == s.latestSurfaceID {
-                        return false
-                    }
-                    s.latestSurfaceID = surfaceID
-                    s.latestBuffer = wrapped
+                if let chosen {
+                    s.latestBuffer = chosen.buffer
                     s.frameSerial &+= 1
-                    return true
+                    return chosen.buffer
                 }
+                return nil
+            }
 
-                if isNew {
-                    let listeners = self.frameListenerLock.withLock { Array($0.values) }
-                    for listener in listeners {
-                        listener(wrapped)
-                    }
+            if let wrapped = nextFrame {
+                let listeners = self.frameListenerLock.withLock { Array($0.values) }
+                for listener in listeners {
+                    listener(wrapped)
                 }
             }
 
             tickCount += 1
-            if tickCount % 15 == 0 {
-                let nowSec = self.synchronizer.currentTime().seconds
-                if nowSec.isFinite, nowSec >= 0 {
-                    let cbs = self.callbackLock.withLock { $0 }
+            if tickCount % 30 == 0 {
+                let running = self.state.withLock { $0.isRunning }
+                guard running else { return }
+                let cbs = self.callbackLock.withLock { $0 }
+                if nowSec >= 0 {
                     cbs.onTimeUpdate?(nowSec)
-
-                    // Expire subtitle when past its end time
                     let expired = self.state.withLock { s -> Bool in
                         guard let sub = s.currentSubtitle, sub.endTimeSec > 0, nowSec > sub.endTimeSec else {
                             return false
@@ -276,7 +268,7 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         self.displayTimer = timer
     }
 
-    // MARK: - FFmpeg Demux + Hardware Video + Audio/Subtitle Decode Loop
+    // MARK: - FFmpeg Demux + VideoToolbox Hardware Decode + Audio/Subtitle Loop
 
     private func runDemuxSession(
         urlString: String,
@@ -310,15 +302,19 @@ final class Native4KHardwareEngine: @unchecked Sendable {
             return
         }
 
-        // Find primary video stream and verify H.264 / HEVC with valid avcC / hvcC extradata
+        // Find primary video stream and create VideoToolbox hardware decoder
         let videoStreamIdx = av_find_best_stream(ctx, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
         guard videoStreamIdx >= 0,
               let streams = ctx.pointee.streams,
               let vStream = streams[Int(videoStreamIdx)],
               let vCodecPar = vStream.pointee.codecpar,
-              let videoFormatDesc = Self.makeVideoFormatDescription(from: vCodecPar) else {
+              let videoFormatDesc = Self.makeVideoFormatDescription(from: vCodecPar),
+              let vtSession = Self.createVideoToolboxSession(formatDesc: videoFormatDesc, codecPar: vCodecPar) else {
             if isCurrentGeneration(myGen) { onFallbackNeeded() }
             return
+        }
+        defer {
+            VTDecompressionSessionInvalidate(vtSession)
         }
 
         let videoWidth = Int(vCodecPar.pointee.width)
@@ -390,7 +386,6 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         cbs.onTracksUpdate?(audioTracks, subTracks, activeAid, activeSid)
         cbs.onFileLoaded?()
 
-        // Open audio & subtitle decoders
         var audioDecoder = AudioDecoderBox(stream: activeAudioIdx >= 0 ? streams[Int(activeAudioIdx)] : nil)
         var subDecoder = SubtitleDecoderBox(stream: activeSubIdx >= 0 ? streams[Int(activeSubIdx)] : nil)
         defer {
@@ -398,7 +393,6 @@ final class Native4KHardwareEngine: @unchecked Sendable {
             subDecoder.close()
         }
 
-        // Initial seek if resuming
         if startSec >= 2.0 {
             let targetTs = Int64(startSec * Double(AV_TIME_BASE))
             av_seek_frame(ctx, -1, targetTs, AVSEEK_FLAG_BACKWARD)
@@ -418,12 +412,15 @@ final class Native4KHardwareEngine: @unchecked Sendable {
                 s.pendingSeekSec = nil
                 return t
             }) {
+                VTDecompressionSessionWaitForAsynchronousFrames(vtSession)
                 let targetTs = Int64(seekTarget * Double(AV_TIME_BASE))
                 av_seek_frame(ctx, -1, targetTs, AVSEEK_FLAG_BACKWARD)
                 audioDecoder.flush()
                 subDecoder.flush()
+                audioRenderer.flush()
+                state.withLock { $0.frameQueue.removeAll() }
                 let rate = state.withLock { $0.isPaused ? Float(0.0) : $0.desiredRate }
-                flushRenderers(to: seekTarget, rate: rate)
+                synchronizer.setRate(rate, time: CMTime(seconds: max(0, seekTarget), preferredTimescale: 600))
                 hasStartedClock = true
             }
 
@@ -454,16 +451,16 @@ final class Native4KHardwareEngine: @unchecked Sendable {
                 }
             }
 
-            // Pace demuxing so we don't overflow video/audio renderer queues (~1.5s ahead)
-            if hasStartedClock && !videoRenderer.isReadyForMoreMediaData && !audioRenderer.isReadyForMoreMediaData {
-                Thread.sleep(forTimeInterval: 0.01)
+            // Throttle demuxing when video frame buffer has >= 12 decoded frames ahead (~0.5s)
+            let queuedVideo = state.withLock { $0.frameQueue.count }
+            if hasStartedClock && queuedVideo >= 12 {
+                Thread.sleep(forTimeInterval: 0.008)
                 continue
             }
 
             let readRet = av_read_frame(ctx, pkt)
             if readRet < 0 {
-                // End of file or transient read end: wait briefly for seeks or stop
-                Thread.sleep(forTimeInterval: 0.05)
+                Thread.sleep(forTimeInterval: 0.04)
                 continue
             }
             defer { av_packet_unref(pkt) }
@@ -474,25 +471,45 @@ final class Native4KHardwareEngine: @unchecked Sendable {
                 guard let vStream = streams[Int(streamIdx)] else { continue }
                 let tb = vStream.pointee.time_base
                 let ptsVal = pkt.pointee.pts != Int64.min ? pkt.pointee.pts : pkt.pointee.dts
-                let ptsSec = ptsVal != Int64.min ? Double(ptsVal) * Double(tb.num) / Double(tb.den) : 0.0
-
-                if !hasStartedClock {
-                    let rate = state.withLock { $0.isPaused ? Float(0.0) : $0.desiredRate }
-                    flushRenderers(to: max(0, ptsSec), rate: rate)
-                    hasStartedClock = true
-                }
-
-                // Wait briefly if video renderer queue is full
-                while isCurrentGeneration(myGen) && !videoRenderer.isReadyForMoreMediaData {
-                    if state.withLock({ $0.pendingSeekSec != nil }) { break }
-                    Thread.sleep(forTimeInterval: 0.005)
-                }
+                let ptsSec = ptsVal != Int64.min ? Double(ptsVal) * Double(tb.num) / Double(max(1, tb.den)) : 0.0
 
                 if let sb = Self.makeVideoSampleBuffer(packet: pkt, timeBase: tb, formatDesc: videoFormatDesc) {
-                    if videoRenderer.status == .failed {
-                        videoRenderer.flush(removingDisplayedImage: false)
+                    var infoFlags = VTDecodeInfoFlags()
+                    let decodeFlags: VTDecodeFrameFlags = [._EnableAsynchronousDecompression]
+                    _ = VTDecompressionSessionDecodeFrame(
+                        vtSession,
+                        sampleBuffer: sb,
+                        flags: decodeFlags,
+                        infoFlagsOut: &infoFlags
+                    ) { [weak self] status, _, imageBuffer, pts, _ in
+                        guard let self, status == noErr, let pb = imageBuffer else { return }
+                        let outPts = pts.isValid ? pts.seconds : ptsSec
+                        let wrapped = SendablePixelBuffer(buffer: pb)
+                        self.state.withLock { s in
+                            guard s.isRunning && s.generation == myGen else { return }
+                            let item = DecodedVideoFrame(ptsSec: outPts, buffer: wrapped)
+                            // Keep frame queue sorted by PTS for clean B-frame reordering
+                            if let insertIdx = s.frameQueue.firstIndex(where: { $0.ptsSec > outPts }) {
+                                s.frameQueue.insert(item, at: insertIdx)
+                            } else {
+                                s.frameQueue.append(item)
+                            }
+                            if s.frameQueue.count > 24 {
+                                s.frameQueue.removeFirst()
+                            }
+                        }
                     }
-                    videoRenderer.enqueue(sb)
+                }
+
+                // Start playback clock once first few frames are buffered
+                if !hasStartedClock {
+                    let buffered = state.withLock { $0.frameQueue.count }
+                    if buffered >= 3 {
+                        let firstPts = state.withLock { $0.frameQueue.first?.ptsSec ?? ptsSec }
+                        let rate = state.withLock { $0.isPaused ? Float(0.0) : $0.desiredRate }
+                        synchronizer.setRate(rate, time: CMTime(seconds: max(0, firstPts), preferredTimescale: 600))
+                        hasStartedClock = true
+                    }
                 }
             } else if streamIdx == activeAudioIdx {
                 guard let aStream = streams[Int(streamIdx)] else { continue }
@@ -523,7 +540,46 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         state.withLock { $0.isRunning && $0.generation == gen }
     }
 
-    // MARK: - CMVideoFormatDescription & CMSampleBuffer Builders
+    // MARK: - VideoToolbox Session & FormatDescription Builders
+
+    private static func createVideoToolboxSession(
+        formatDesc: CMVideoFormatDescription,
+        codecPar: UnsafePointer<AVCodecParameters>
+    ) -> VTDecompressionSession? {
+        let is10Bit = codecPar.pointee.format == AV_PIX_FMT_YUV420P10LE.rawValue
+            || codecPar.pointee.format == AV_PIX_FMT_P010LE.rawValue
+        let isFullRange = codecPar.pointee.color_range == AVCOL_RANGE_JPEG
+
+        let pixelFormat: OSType
+        if is10Bit {
+            pixelFormat = isFullRange
+                ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+                : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        } else {
+            pixelFormat = isFullRange
+                ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        }
+
+        let dstAttrs: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: pixelFormat,
+            kCVPixelBufferMetalCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:]
+        ]
+
+        var session: VTDecompressionSession?
+        let status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: formatDesc,
+            decoderSpecification: nil,
+            imageBufferAttributes: dstAttrs as CFDictionary,
+            outputCallback: nil,
+            decompressionSessionOut: &session
+        )
+        guard status == noErr, let session else { return nil }
+        VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        return session
+    }
 
     private static func makeVideoFormatDescription(from par: UnsafePointer<AVCodecParameters>) -> CMVideoFormatDescription? {
         let codecId = par.pointee.codec_id
@@ -540,7 +596,6 @@ final class Native4KHardwareEngine: @unchecked Sendable {
         let atomKey: String
 
         if codecId == AV_CODEC_ID_H264 {
-            // Must be AVCC format (starts with version byte 0x01, not Annex-B 0x00 0x00 0x00 0x01)
             guard extraData[0] == 1 else { return nil }
             codecType = kCMVideoCodecType_H264
             atomKey = "avcC"
@@ -748,7 +803,7 @@ private final class AudioDecoderBox {
             let convertedSamples: Int32 = pcmData.withUnsafeMutableBytes { outRaw in
                 var outPtr = outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self)
                 return withUnsafePointer(to: frame.pointee.extended_data) { inDataPtr in
-                    var srcPtr = UnsafePointer<UnsafePointer<UInt8>?>(OpaquePointer(inDataPtr.pointee))
+                    let srcPtr = UnsafePointer<UnsafePointer<UInt8>?>(OpaquePointer(inDataPtr.pointee))
                     return swr_convert(swr, &outPtr, Int32(maxOutSamples), srcPtr, inSamples)
                 }
             }
@@ -879,13 +934,11 @@ private final class SubtitleDecoderBox {
     }
 
     private static func stripASSTags(_ raw: String) -> String {
-        // ASS dialogue format: "ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text"
         var body = raw
         let parts = raw.split(separator: ",", maxSplits: 8, omittingEmptySubsequences: false)
         if parts.count == 9 {
             body = String(parts[8])
         }
-        // Remove {...} override tags and convert \N / \n to newline
         var out = ""
         var inBrace = false
         for ch in body {
