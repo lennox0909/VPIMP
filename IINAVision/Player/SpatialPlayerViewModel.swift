@@ -368,7 +368,7 @@ final class SpatialPlayerViewModel {
 
     private func startDepthSamplingLoop() {
         depthTimer?.invalidate()
-        depthTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
+        depthTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 12.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.sampleCurrentFrameForDepth()
             }

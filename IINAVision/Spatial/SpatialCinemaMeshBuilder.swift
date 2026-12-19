@@ -21,6 +21,15 @@ final class CinemaLowLevelMesh {
     private let vertexCount: Int
     private let indexCount: Int
 
+    // Precomputed coordinate & trig lookup tables (eliminates per-frame sin/cos calls)
+    private let uTable: [Float]
+    private let vTable: [Float]
+    private let texVTable: [Float]
+    private let domeSinYaw: [Float]
+    private let domeCosYaw: [Float]
+    private let domeSinPitch: [Float]
+    private let domeCosPitch: [Float]
+
     init?() {
         let gridW = AIDepthEstimator.gridWidth
         let gridH = AIDepthEstimator.gridHeight
@@ -28,6 +37,16 @@ final class CinemaLowLevelMesh {
         let idxCount = (gridW - 1) * (gridH - 1) * 6
         self.vertexCount = count
         self.indexCount = idxCount
+
+        let invW = 1.0 / Float(gridW - 1)
+        let invH = 1.0 / Float(gridH - 1)
+        self.uTable = (0..<gridW).map { Float($0) * invW }
+        self.vTable = (0..<gridH).map { Float($0) * invH }
+        self.texVTable = (0..<gridH).map { 1.0 - Float($0) * invH }
+        self.domeSinYaw = (0..<gridW).map { sin((Float($0) * invW - 0.5) * Float.pi * 0.92) }
+        self.domeCosYaw = (0..<gridW).map { cos((Float($0) * invW - 0.5) * Float.pi * 0.92) }
+        self.domeSinPitch = (0..<gridH).map { sin((0.5 - Float($0) * invH) * (Float.pi * 0.58)) }
+        self.domeCosPitch = (0..<gridH).map { cos((0.5 - Float($0) * invH) * (Float.pi * 0.58)) }
 
         var desc = LowLevelMesh.Descriptor()
         desc.vertexCapacity = count
@@ -104,8 +123,10 @@ final class CinemaLowLevelMesh {
         let distance = max(2.0, settings.screenDistance)
         let eyeHeight: Float = 1.45
 
-        let invW = 1.0 / Float(gw - 1)
-        let invH = 1.0 / Float(gh - 1)
+        let invDistance = 1.0 / distance
+        let uArr = uTable
+        let vArr = vTable
+        let texVArr = texVTable
 
         lowLevelMesh.withUnsafeMutableBytes(bufferIndex: 0) { raw in
             let verts = raw.bindMemory(to: CinemaVertex.self)
@@ -113,28 +134,20 @@ final class CinemaLowLevelMesh {
             switch mode {
             case .window2D, .aiStereo3D:
                 for gy in 0..<gh {
-                    let v = Float(gy) * invH
-                    let texV = 1.0 - v
-                    let y0 = (0.5 - v) * baseHeight
+                    let texV = texVArr[gy]
+                    let y0 = (0.5 - vArr[gy]) * baseHeight
                     let rowOffset = gy * gw
 
                     for gx in 0..<gw {
-                        let u = Float(gx) * invW
+                        let u = uArr[gx]
                         let idx = rowOffset + gx
                         let rawDepth = useDepth ? depthGrid[idx] : convergence
                         let depthOffset = (rawDepth - convergence) * reliefMeters
 
-                        // Ray-aligned perspective compensation:
-                        // Moving vertex closer/farther along the viewer's ray preserves exact 2D silhouette
-                        // while producing crisp, strong binocular left/right eye parallax.
                         let effectiveD = max(0.9, distance - depthOffset)
-                        let rayScale = effectiveD / distance
-                        let x = (u - 0.5) * baseWidth * rayScale
-                        let y = y0 * rayScale + eyeHeight
-                        let z = -effectiveD
-
+                        let rayScale = effectiveD * invDistance
                         verts[idx] = CinemaVertex(
-                            position: SIMD3<Float>(x, y, z),
+                            position: SIMD3<Float>((u - 0.5) * baseWidth * rayScale, y0 * rayScale + eyeHeight, -effectiveD),
                             uv: SIMD2<Float>(u, texV)
                         )
                     }
@@ -142,30 +155,32 @@ final class CinemaLowLevelMesh {
 
             case .immersiveCinema:
                 let radius = max(2.2, distance)
+                let invRadius = 1.0 / radius
                 let maxAngle: Float = 0.74 * min(1.35, max(0.7, settings.screenScale))
                 let curvedHeight = baseHeight * 1.25
+                var sinTheta = [Float](repeating: 0, count: gw)
+                var cosTheta = [Float](repeating: 0, count: gw)
+                for gx in 0..<gw {
+                    let theta = (uArr[gx] - 0.5) * 2.0 * maxAngle
+                    sinTheta[gx] = sin(theta)
+                    cosTheta[gx] = cos(theta)
+                }
 
                 for gy in 0..<gh {
-                    let v = Float(gy) * invH
-                    let texV = 1.0 - v
-                    let y0 = (0.5 - v) * curvedHeight
+                    let texV = texVArr[gy]
+                    let y0 = (0.5 - vArr[gy]) * curvedHeight
                     let rowOffset = gy * gw
 
                     for gx in 0..<gw {
-                        let u = Float(gx) * invW
+                        let u = uArr[gx]
                         let idx = rowOffset + gx
                         let rawDepth = useDepth ? depthGrid[idx] : convergence
                         let depthOffset = (rawDepth - convergence) * reliefMeters
 
-                        let theta = (u - 0.5) * 2.0 * maxAngle
                         let effectiveR = max(0.95, radius - depthOffset)
-                        let rayScale = effectiveR / radius
-                        let x = sin(theta) * effectiveR
-                        let z = -cos(theta) * effectiveR
-                        let y = y0 * rayScale + eyeHeight
-
+                        let rayScale = effectiveR * invRadius
                         verts[idx] = CinemaVertex(
-                            position: SIMD3<Float>(x, y, z),
+                            position: SIMD3<Float>(sinTheta[gx] * effectiveR, y0 * rayScale + eyeHeight, -cosTheta[gx] * effectiveR),
                             uv: SIMD2<Float>(u, texV)
                         )
                     }
@@ -173,29 +188,27 @@ final class CinemaLowLevelMesh {
 
             case .immersive180Dome:
                 let radius = max(2.4, distance)
+                let domeRelief = reliefMeters * 1.1
+                let sinY = domeSinYaw
+                let cosY = domeCosYaw
+                let sinP = domeSinPitch
+                let cosP = domeCosPitch
 
                 for gy in 0..<gh {
-                    let v = Float(gy) * invH
-                    let texV = 1.0 - v
-                    let pitch = (0.5 - v) * (Float.pi * 0.58)
-                    let cosPitch = cos(pitch)
-                    let sinPitch = sin(pitch)
+                    let texV = texVArr[gy]
+                    let sp = sinP[gy]
+                    let cp = cosP[gy]
                     let rowOffset = gy * gw
 
                     for gx in 0..<gw {
-                        let u = Float(gx) * invW
+                        let u = uArr[gx]
                         let idx = rowOffset + gx
                         let rawDepth = useDepth ? depthGrid[idx] : convergence
-                        let depthOffset = (rawDepth - convergence) * (reliefMeters * 1.1)
+                        let depthOffset = (rawDepth - convergence) * domeRelief
 
-                        let yaw = (u - 0.5) * Float.pi * 0.92
                         let effectiveR = max(1.0, radius - depthOffset)
-                        let x = sin(yaw) * cosPitch * effectiveR
-                        let y = sinPitch * effectiveR + eyeHeight
-                        let z = -cos(yaw) * cosPitch * effectiveR
-
                         verts[idx] = CinemaVertex(
-                            position: SIMD3<Float>(x, y, z),
+                            position: SIMD3<Float>(sinY[gx] * cp * effectiveR, sp * effectiveR + eyeHeight, -cosY[gx] * cp * effectiveR),
                             uv: SIMD2<Float>(u, texV)
                         )
                     }

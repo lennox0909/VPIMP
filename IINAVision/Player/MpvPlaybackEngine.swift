@@ -286,11 +286,13 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             mpv_set_option_string(handle, "target-colorspace-hint", "no")
 
         case .realityKitTexture:
-            // Fast IOSurface SW render for RealityKit 3D LowLevelTexture + Core ML depth
+            // Fast non-blocking IOSurface render for RealityKit 3D LowLevelTexture + Core ML depth
             mpv_set_option_string(handle, "vo", "libmpv")
             mpv_set_option_string(handle, "hwdec", "videotoolbox-copy")
             mpv_set_option_string(handle, "sws-scaler", "fast-bilinear")
             mpv_set_option_string(handle, "sws-fast", "yes")
+            mpv_set_option_string(handle, "framedrop", "vo")
+            mpv_set_option_string(handle, "video-sync", "audio")
 
         case .none:
             break
@@ -550,19 +552,23 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return }
         var size: [Int32] = [Int32(width), Int32(height)]
         var stride: Int = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        var blockForTargetTime: Int32 = 0
         let formatStr = strdup("bgr0")
         defer { free(formatStr) }
 
         size.withUnsafeMutableBufferPointer { sizePtr in
             withUnsafeMutablePointer(to: &stride) { stridePtr in
-                var params: [mpv_render_param] = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_SIZE, data: sizePtr.baseAddress),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_FORMAT, data: formatStr),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_STRIDE, data: stridePtr),
-                    mpv_render_param(type: MPV_RENDER_PARAM_SW_POINTER, data: baseAddress),
-                    mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
-                ]
-                mpv_render_context_render(rc, &params)
+                withUnsafeMutablePointer(to: &blockForTargetTime) { blockPtr in
+                    var params: [mpv_render_param] = [
+                        mpv_render_param(type: MPV_RENDER_PARAM_SW_SIZE, data: sizePtr.baseAddress),
+                        mpv_render_param(type: MPV_RENDER_PARAM_SW_FORMAT, data: formatStr),
+                        mpv_render_param(type: MPV_RENDER_PARAM_SW_STRIDE, data: stridePtr),
+                        mpv_render_param(type: MPV_RENDER_PARAM_SW_POINTER, data: baseAddress),
+                        mpv_render_param(type: MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, data: blockPtr),
+                        mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
+                    ]
+                    mpv_render_context_render(rc, &params)
+                }
             }
         }
         mpv_render_context_report_swap(rc)
@@ -602,7 +608,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             kCVPixelBufferIOSurfacePropertiesKey: [:]
         ]
         var result: [SendablePixelBuffer] = []
-        for _ in 0..<3 {
+        // 5-buffer ring avoids lock contention between mpv render, RealityKit blit, and Core ML depth
+        for _ in 0..<5 {
             var pb: CVPixelBuffer?
             if CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb) == kCVReturnSuccess,
                let pb {

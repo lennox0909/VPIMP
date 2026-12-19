@@ -10,8 +10,8 @@ import Vision
 /// - Automatic scene-cut detection (snaps immediately on cuts to eliminate 3D depth lag)
 final class AIDepthEstimator: @unchecked Sendable {
 
-    static let gridWidth = 96
-    static let gridHeight = 54
+    static let gridWidth = 64
+    static let gridHeight = 36
 
     enum EngineMode: String {
         case coreML = "Core ML (Depth Anything V2)"
@@ -62,7 +62,8 @@ final class AIDepthEstimator: @unchecked Sendable {
     private func loadModel(at compiledURL: URL) -> Bool {
         do {
             let config = MLModelConfiguration()
-            config.computeUnits = .all
+            // Keep Core ML off the GPU so RealityKit 90Hz stereo rendering never stalls
+            config.computeUnits = .cpuAndNeuralEngine
             let mlModel = try MLModel(contentsOf: compiledURL, configuration: config)
             self.visionModel = try VNCoreMLModel(for: mlModel)
             self.engineMode = .coreML
