@@ -18,7 +18,8 @@ enum SpatialCinemaMeshBuilder {
         let baseHeight: Float = 1.95 * settings.screenScale
         let baseWidth: Float = baseHeight * safeAspect
         let distance = max(2.0, settings.screenDistance)
-        let eyeHeight: Float = 1.45
+        // Mesh is centered around origin so the parent eye-pivot Entity can freely tilt up to the ceiling (+90°)
+        let eyeHeight: Float = 0.0
 
         var positions = [SIMD3<Float>]()
         positions.reserveCapacity(gw * gh)

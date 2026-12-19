@@ -240,6 +240,56 @@ struct ContentView: View {
                 }
             }
 
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text("銀幕位置與躺看角度")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("坐姿正前") {
+                        viewModel.aiSettings.screenPitchDegrees = 0
+                        viewModel.aiSettings.screenYawDegrees = 0
+                        viewModel.aiSettings.screenVerticalOffset = 0
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("斜躺靠枕") {
+                        viewModel.aiSettings.screenPitchDegrees = 40
+                        viewModel.aiSettings.screenVerticalOffset = 0.15
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("躺平天花板") {
+                        viewModel.aiSettings.screenPitchDegrees = 85
+                        viewModel.aiSettings.screenVerticalOffset = 0.25
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("仰角（天花板）：\(Int(viewModel.aiSettings.screenPitchDegrees))°")
+                            .font(.caption)
+                        Slider(value: $viewModel.aiSettings.screenPitchDegrees, in: -30...90)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("水平方位：\(Int(viewModel.aiSettings.screenYawDegrees))°")
+                            .font(.caption)
+                        Slider(value: $viewModel.aiSettings.screenYawDegrees, in: -180...180)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(String(format: "高度微調：%+.2f m", viewModel.aiSettings.screenVerticalOffset))
+                            .font(.caption)
+                        Slider(value: $viewModel.aiSettings.screenVerticalOffset, in: -1.0...1.5)
+                    }
+                }
+            }
+
             HStack(spacing: 24) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("AI 景深防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")

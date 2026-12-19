@@ -38,5 +38,24 @@ struct AIDepthSettings: Equatable, Codable {
     var temporalSmoothing: Float = 0.25   // 0.0 ... 0.90 (low-latency anti-flicker)
     var screenDistance: Float = 3.2       // 2.0 ... 6.0 meters
     var screenScale: Float = 1.05         // 0.6 ... 1.8x
+    var screenPitchDegrees: Float = 0.0   // -30 ... +90 deg (+85~90 = ceiling lying-down mode)
+    var screenYawDegrees: Float = 0.0     // -180 ... +180 deg (horizontal facing angle)
+    var screenVerticalOffset: Float = 0.0 // -1.0 ... +1.5 meters
     var dimSurroundings: Bool = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isAIEnabled = try c.decodeIfPresent(Bool.self, forKey: .isAIEnabled) ?? true
+        depthStrength = try c.decodeIfPresent(Float.self, forKey: .depthStrength) ?? 0.65
+        convergence = try c.decodeIfPresent(Float.self, forKey: .convergence) ?? 0.42
+        temporalSmoothing = try c.decodeIfPresent(Float.self, forKey: .temporalSmoothing) ?? 0.25
+        screenDistance = try c.decodeIfPresent(Float.self, forKey: .screenDistance) ?? 3.2
+        screenScale = try c.decodeIfPresent(Float.self, forKey: .screenScale) ?? 1.05
+        screenPitchDegrees = try c.decodeIfPresent(Float.self, forKey: .screenPitchDegrees) ?? 0.0
+        screenYawDegrees = try c.decodeIfPresent(Float.self, forKey: .screenYawDegrees) ?? 0.0
+        screenVerticalOffset = try c.decodeIfPresent(Float.self, forKey: .screenVerticalOffset) ?? 0.0
+        dimSurroundings = try c.decodeIfPresent(Bool.self, forKey: .dimSurroundings) ?? true
+    }
 }

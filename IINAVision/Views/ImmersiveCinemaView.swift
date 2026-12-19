@@ -64,6 +64,7 @@ final class StereoFramePipeline {
 /// powered by RealityKit's compiled CameraIndexSwitch ShaderGraphMaterial (separate Left & Right eye textures).
 struct ImmersiveCinemaView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
+    @State private var pivotEntity: Entity?
     @State private var screenEntity: ModelEntity?
     @State private var pipeline = StereoFramePipeline()
 
@@ -85,9 +86,13 @@ struct ImmersiveCinemaView: View {
             }
 
             let initialMat: any RealityKit.Material = loadedGraph ?? UnlitMaterial(color: .black)
+            let pivot = Entity()
             let entity = ModelEntity(mesh: mesh, materials: [initialMat])
-            content.add(entity)
+            pivot.addChild(entity)
+            content.add(pivot)
+            self.pivotEntity = pivot
             self.screenEntity = entity
+            Self.applyTransform(to: pivot, settings: viewModel.aiSettings)
 
             let pipe = pipeline
             pipe.synthesizer.onStereoTexturesCreated = { [weak entity, weak pipe] leftRes, rightRes in
@@ -130,9 +135,33 @@ struct ImmersiveCinemaView: View {
         .onChange(of: viewModel.aiSettings.screenScale) { _, _ in
             rebuildScreenGeometryIfNeeded()
         }
+        .onChange(of: viewModel.aiSettings.screenPitchDegrees) { _, _ in
+            updatePivotTransform()
+        }
+        .onChange(of: viewModel.aiSettings.screenYawDegrees) { _, _ in
+            updatePivotTransform()
+        }
+        .onChange(of: viewModel.aiSettings.screenVerticalOffset) { _, _ in
+            updatePivotTransform()
+        }
         .onChange(of: viewModel.videoAspectRatio) { _, _ in
             rebuildScreenGeometryIfNeeded()
         }
+    }
+
+    private func updatePivotTransform() {
+        guard let pivot = pivotEntity else { return }
+        Self.applyTransform(to: pivot, settings: viewModel.aiSettings)
+    }
+
+    private static func applyTransform(to pivot: Entity, settings: AIDepthSettings) {
+        let baseEyeY: Float = 1.45 + settings.screenVerticalOffset
+        pivot.position = SIMD3<Float>(0, baseEyeY, 0)
+        let pitchRad = settings.screenPitchDegrees * .pi / 180.0
+        let yawRad = settings.screenYawDegrees * .pi / 180.0
+        let yawQuat = simd_quatf(angle: yawRad, axis: SIMD3<Float>(0, 1, 0))
+        let pitchQuat = simd_quatf(angle: pitchRad, axis: SIMD3<Float>(1, 0, 0))
+        pivot.orientation = yawQuat * pitchQuat
     }
 
     private func rebuildScreenGeometryIfNeeded() {

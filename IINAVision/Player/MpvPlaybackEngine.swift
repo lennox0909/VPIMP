@@ -52,12 +52,14 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     private weak var attachedMetalLayer: CAMetalLayer?
     private var generation: UInt64 = 0
 
-    // Remember active media so switching 2D GPU <-> 3D RealityKit resumes seamlessly
+    // Remember active media & user selections so switching 2D GPU <-> 3D RealityKit resumes seamlessly
     private var currentTargetURL: String?
     private var currentHttpHeaders: [String: String] = [:]
     private var lastKnownTimeSec: Double = 0.0
     private var desiredRate: Float = 1.0
     private var desiredPaused: Bool = false
+    private var desiredAudioTrackId: Int?
+    private var desiredSubtitleTrackId: Int?
 
     private let mpvQueue = DispatchQueue(label: "io.iina.vision.mpv.cmd", qos: .userInitiated)
     private let renderQueue = DispatchQueue(label: "io.iina.vision.mpv.render", qos: .userInteractive)
@@ -144,6 +146,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             self.currentHttpHeaders = httpHeaders
             self.lastKnownTimeSec = startPositionSec
             self.desiredPaused = false
+            self.desiredAudioTrackId = nil
+            self.desiredSubtitleTrackId = nil
 
             if self.mpv == nil {
                 if let layer = self.attachedMetalLayer {
@@ -191,14 +195,18 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     func selectAudioTrack(_ trackId: Int) {
         mpvQueue.async { [weak self] in
-            guard let self, let mpv = self.mpv else { return }
+            guard let self else { return }
+            self.desiredAudioTrackId = trackId
+            guard let mpv = self.mpv else { return }
             mpv_set_property_string(mpv, "aid", trackId <= 0 ? "no" : "\(trackId)")
         }
     }
 
     func selectSubtitleTrack(_ trackId: Int) {
         mpvQueue.async { [weak self] in
-            guard let self, let mpv = self.mpv else { return }
+            guard let self else { return }
+            self.desiredSubtitleTrackId = trackId
+            guard let mpv = self.mpv else { return }
             mpv_set_property_string(mpv, "sid", trackId <= 0 ? "no" : "\(trackId)")
         }
     }
@@ -390,6 +398,18 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
         switch event.event_id {
         case MPV_EVENT_FILE_LOADED:
+            // Re-apply user-selected audio/subtitle tracks & speed after 2D <-> 3D backend switch
+            if let aid = desiredAudioTrackId {
+                mpv_set_property_string(handle, "aid", aid <= 0 ? "no" : "\(aid)")
+            }
+            if let sid = desiredSubtitleTrackId {
+                mpv_set_property_string(handle, "sid", sid <= 0 ? "no" : "\(sid)")
+            }
+            var speedVal = Double(desiredRate)
+            mpv_set_property(handle, "speed", MPV_FORMAT_DOUBLE, &speedVal)
+            var pauseFlag: Int32 = desiredPaused ? 1 : 0
+            mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &pauseFlag)
+
             refreshVideoDimensions(handle: handle)
             refreshTrackList(handle: handle)
             cbs.onFileLoaded?()
