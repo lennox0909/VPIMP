@@ -8,7 +8,7 @@ enum WatchSourceType: String, Codable {
 
 struct PerVideoPlaybackSettings: Codable, Equatable {
     var playbackRate: Float = 1.0
-    var viewingMode: SpatialViewingMode = .window2D
+    var viewingMode: SpatialViewingMode = .aiStereo3D
     var aiSettings: AIDepthSettings = AIDepthSettings()
     var audioTrackId: Int? = nil
     var subtitleTrackId: Int? = nil

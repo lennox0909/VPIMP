@@ -211,6 +211,19 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
+    func stop() {
+        mpvQueue.async { [weak self] in
+            guard let self else { return }
+            self.desiredPaused = true
+            self.currentTargetURL = nil
+            if let mpv = self.mpv {
+                var flag: Int32 = 1
+                mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &flag)
+                self.command(["stop"])
+            }
+        }
+    }
+
     func shutdown() {
         let alreadyDestroyed = frameState.withLock { state -> Bool in
             if state.isDestroyed { return true }

@@ -23,7 +23,7 @@ final class SpatialPlayerViewModel {
     var selectedAudioTrackId: Int = 0
     var selectedSubtitleTrackId: Int = 0
 
-    var viewingMode: SpatialViewingMode = .window2D
+    var viewingMode: SpatialViewingMode = .aiStereo3D
     var isImmersiveSpaceOpen: Bool = false
     var aiSettings = AIDepthSettings()
 
@@ -303,7 +303,16 @@ final class SpatialPlayerViewModel {
 
         currentTimeSec = resumeSec
         isPlaying = true
+        requestedImmersiveSync &+= 1
         mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
+    }
+
+    func stopPlaybackAndSave() {
+        persistCurrentState()
+        mpvEngine.stop()
+        isPlaying = false
+        currentURL = nil
+        latestDepthFrame = nil
     }
 
     func togglePlayPause() {

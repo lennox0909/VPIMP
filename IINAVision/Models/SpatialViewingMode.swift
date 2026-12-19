@@ -1,17 +1,15 @@
 import Foundation
 
 enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
-    case window2D = "標準 2D 視窗"
-    case aiStereo3D = "AI 3D 立體"
-    case immersiveCinema = "AI 弧形巨幕"
-    case immersive180Dome = "AI 180° 沉浸"
+    case aiStereo3D = "平面巨幕"
+    case immersiveCinema = "弧形巨幕"
+    case immersive180Dome = "180° 沉浸"
 
     var id: String { rawValue }
 
     var systemImage: String {
         switch self {
-        case .window2D: return "macwindow"
-        case .aiStereo3D: return "view.3d"
+        case .aiStereo3D: return "rectangle.inset.filled"
         case .immersiveCinema: return "pano"
         case .immersive180Dome: return "globe"
         }
@@ -19,15 +17,26 @@ enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
 
     var subtitle: String {
         switch self {
-        case .window2D: return "一般懸浮玻璃視窗播放"
-        case .aiStereo3D: return "AI 即時深度估計，將 2D 影片轉為雙眼立體 3D"
-        case .immersiveCinema: return "暗房弧形 IMAX 巨幕 + AI 3D 景深"
-        case .immersive180Dome: return "180° 環繞球面沉浸投影 + AI 立體景深"
+        case .aiStereo3D: return "懸浮電影院平面巨幕（可自由切換 2D / AI 3D 立體）"
+        case .immersiveCinema: return "暗房弧形 IMAX 巨幕（可自由切換 2D / AI 3D 立體）"
+        case .immersive180Dome: return "180° 環繞球面沉浸投影（可自由切換 2D / AI 3D 立體）"
         }
     }
 
-    var usesImmersiveSpace: Bool {
-        self != .window2D
+    var usesImmersiveSpace: Bool { true }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "平面巨幕", "AI 3D 立體", "標準 2D 視窗":
+            self = .aiStereo3D
+        case "弧形巨幕", "AI 弧形巨幕":
+            self = .immersiveCinema
+        case "180° 沉浸", "AI 180° 沉浸":
+            self = .immersive180Dome
+        default:
+            self = .aiStereo3D
+        }
     }
 }
 

@@ -47,6 +47,15 @@ struct ContentView: View {
         .onChange(of: viewModel.aiSettings) { _, _ in
             viewModel.persistCurrentState()
         }
+        .onDisappear {
+            viewModel.stopPlaybackAndSave()
+            Task {
+                if viewModel.isImmersiveSpaceOpen {
+                    await dismissImmersiveSpace()
+                    viewModel.isImmersiveSpaceOpen = false
+                }
+            }
+        }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie, .video],
@@ -162,10 +171,6 @@ struct ContentView: View {
             if viewModel.currentURL == nil {
                 emptyStateView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if viewModel.viewingMode == .window2D {
-                MpvVideoSurfaceView(engine: viewModel.mpvEngine)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 18))
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     immersiveStatusPanel
@@ -400,17 +405,11 @@ struct ContentView: View {
     }
 
     private func syncImmersiveSpace(for mode: SpatialViewingMode) async {
-        if mode.usesImmersiveSpace {
-            if !viewModel.isImmersiveSpaceOpen {
-                let result = await openImmersiveSpace(id: IINAVisionApp.immersiveSpaceID)
-                if case .opened = result {
-                    viewModel.isImmersiveSpaceOpen = true
-                }
-            }
-        } else {
-            if viewModel.isImmersiveSpaceOpen {
-                await dismissImmersiveSpace()
-                viewModel.isImmersiveSpaceOpen = false
+        guard viewModel.currentURL != nil else { return }
+        if !viewModel.isImmersiveSpaceOpen {
+            let result = await openImmersiveSpace(id: IINAVisionApp.immersiveSpaceID)
+            if case .opened = result {
+                viewModel.isImmersiveSpaceOpen = true
             }
         }
     }

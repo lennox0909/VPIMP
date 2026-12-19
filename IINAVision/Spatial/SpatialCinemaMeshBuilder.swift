@@ -35,7 +35,7 @@ enum SpatialCinemaMeshBuilder {
                 let pos: SIMD3<Float>
 
                 switch mode {
-                case .window2D, .aiStereo3D:
+                case .aiStereo3D:
                     let x = (u - 0.5) * baseWidth
                     let y = (0.5 - v) * baseHeight + eyeHeight
                     pos = SIMD3<Float>(x, y, -distance)
