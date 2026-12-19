@@ -188,7 +188,9 @@ struct ImmersiveCinemaView: View {
         .onDisappear {
             pipeline.stop(viewModel: viewModel)
             viewModel.isImmersiveSpaceOpen = false
-            if !viewModel.isSwitchingDisplaySurface {
+            // Only stop playback if the user exited the immersive space directly (NOT when switching to Planar Window)
+            let stillWantsImmersive = !(viewModel.aiSettings.useSystemEnvironment && viewModel.viewingMode == .aiStereo3D)
+            if stillWantsImmersive && !viewModel.isSwitchingDisplaySurface {
                 viewModel.stopPlaybackAndSave()
             }
         }

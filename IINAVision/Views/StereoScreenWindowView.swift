@@ -2,21 +2,20 @@ import RealityKit
 import SwiftUI
 
 /// Native visionOS 3D Stereo Cinema Window (`WindowGroup`).
-/// Uses standard visionOS window chrome so all 4 native corner resize handles and the bottom
-/// drag/close bar work out of the box, while keeping Apple's native System Environments (Moon)
-/// and top-right Digital Crown immersion control 100% active.
+/// Resizes the 3D stereo video plane live as the user drags any of the 4 native window corners,
+/// while keeping Apple's native System Environments (Moon) and Digital Crown immersion active.
 struct StereoScreenWindowView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var screenEntity: ModelEntity?
     @State private var pipeline = StereoFramePipeline()
+    @State private var lastProxySize: Size3D = .zero
 
     var body: some View {
         GeometryReader3D { proxy in
             RealityView { content in
-                let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
-                let size = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                let mesh = MeshResource.generatePlane(width: size.width, height: size.height, cornerRadius: 0.015)
+                // Unit 1x1 plane scaled live to match the window's exact physical bounds
+                let mesh = MeshResource.generatePlane(width: 1.0, height: 1.0, cornerRadius: 0.015)
 
                 let loadedGraph = await ImmersiveCinemaView.loadCompiledStereoMaterial()
                 pipeline.stereoMaterial = loadedGraph
@@ -29,8 +28,13 @@ struct StereoScreenWindowView: View {
 
                 let initialMat: any RealityKit.Material = loadedGraph ?? UnlitMaterial(color: .black)
                 let entity = ModelEntity(mesh: mesh, materials: [initialMat])
+                let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
+                let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
+                entity.scale = SIMD3<Float>(fit.width, fit.height, 1.0)
+
                 content.add(entity)
                 self.screenEntity = entity
+                self.lastProxySize = proxy.size
 
                 let pipe = pipeline
                 pipe.synthesizer.onStereoTexturesCreated = { [weak entity, weak pipe] leftRes, rightRes in
@@ -54,10 +58,15 @@ struct StereoScreenWindowView: View {
                 viewModel.isStereoWindowOpen = true
                 pipeline.start(viewModel: viewModel)
             } update: { content in
+                // Explicitly read lastProxySize & videoAspectRatio so SwiftUI always invokes update on resize
+                _ = lastProxySize
                 guard let entity = screenEntity else { return }
                 let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
-                let size = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                entity.model?.mesh = MeshResource.generatePlane(width: size.width, height: size.height, cornerRadius: 0.015)
+                let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
+                entity.scale = SIMD3<Float>(fit.width, fit.height, 1.0)
+            }
+            .onChange(of: proxy.size) { _, newSize in
+                lastProxySize = newSize
             }
         }
         .ignoresSafeArea()
@@ -65,7 +74,9 @@ struct StereoScreenWindowView: View {
         .onDisappear {
             pipeline.stop(viewModel: viewModel)
             viewModel.isStereoWindowOpen = false
-            if !viewModel.isSwitchingDisplaySurface {
+            // Only stop playback if the user closed this window directly (NOT when switching to Curved IMAX)
+            let stillWantsNativeWindow = viewModel.aiSettings.useSystemEnvironment && viewModel.viewingMode == .aiStereo3D
+            if stillWantsNativeWindow && !viewModel.isSwitchingDisplaySurface {
                 viewModel.stopPlaybackAndSave()
             }
         }
@@ -86,8 +97,8 @@ struct StereoScreenWindowView: View {
     }
 
     private static func fitSize(container: SIMD3<Float>, aspect: Float) -> (width: Float, height: Float) {
-        let maxW = max(0.3, container.x)
-        let maxH = max(0.2, container.y)
+        let maxW = max(0.25, container.x)
+        let maxH = max(0.15, container.y)
         let safeAspect = max(0.5, min(3.0, aspect))
         if maxW / maxH > safeAspect {
             return (maxH * safeAspect, maxH)
