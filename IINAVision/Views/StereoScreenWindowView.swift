@@ -43,6 +43,7 @@ private struct WindowSceneAccessor: UIViewRepresentable {
 struct StereoScreenWindowView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
     @State private var screenEntity: ModelEntity?
     @State private var pipeline = StereoFramePipeline()
     @State private var lastProxySize: Size3D = .zero
@@ -142,9 +143,18 @@ struct StereoScreenWindowView: View {
         .ignoresSafeArea()
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
         .onDisappear {
-            pipeline.stop(viewModel: viewModel)
-            viewModel.isStereoWindowOpen = false
-            viewModel.stopPlaybackAndSave()
+            closePlaybackSurface()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // visionOS keeps a closed window's scene alive briefly; scenePhase is the reliable close signal
+            if phase == .background {
+                closePlaybackSurface()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)) { note in
+            if let ws = note.object as? UIWindowScene, ws === playbackWindowScene {
+                closePlaybackSurface()
+            }
         }
         .onChange(of: viewModel.isControlWindowOpen) { _, isOpen in
             if !isOpen {
@@ -152,6 +162,14 @@ struct StereoScreenWindowView: View {
                 viewModel.isStereoWindowOpen = false
                 dismissWindow(id: IINAVisionApp.stereoWindowID)
             }
+        }
+    }
+
+    private func closePlaybackSurface() {
+        pipeline.stop(viewModel: viewModel)
+        viewModel.isStereoWindowOpen = false
+        if viewModel.currentURL != nil || viewModel.isPlaying {
+            viewModel.stopPlaybackAndSave()
         }
     }
 
@@ -168,9 +186,12 @@ struct StereoScreenWindowView: View {
         ) { _ in }
     }
 
+    /// Video plane is inset inside the window so native move bar & corner resize handles are never covered.
+    private static let chromeInsetFactor: Float = 0.90
+
     private static func fitSize(container: SIMD3<Float>, aspect: Float) -> (width: Float, height: Float) {
-        let maxW = max(0.25, container.x)
-        let maxH = max(0.15, container.y)
+        let maxW = max(0.25, container.x * chromeInsetFactor)
+        let maxH = max(0.15, container.y * chromeInsetFactor)
         let safeAspect = max(0.4, min(3.5, aspect))
         if maxW / maxH > safeAspect {
             return (maxH * safeAspect, maxH)
@@ -187,7 +208,7 @@ struct StereoScreenWindowView: View {
 
         let gw = 40
         let gh = 20
-        let arcDepth: Float = 0.085
+        let arcDepth: Float = 0.05
 
         var positions = [SIMD3<Float>]()
         positions.reserveCapacity(gw * gh)
@@ -202,7 +223,8 @@ struct StereoScreenWindowView: View {
                 let u = Float(gx) / Float(gw - 1)
                 let nx = (u - 0.5) * 2.0
                 let x = u - 0.5
-                let z = (nx * nx - 0.5) * arcDepth
+                // Edges sit flush at z=0 while center curves gently back, never protruding over corner handles
+                let z = -(1.0 - nx * nx) * arcDepth
                 positions.append(SIMD3<Float>(x, y, z))
                 uvs.append(SIMD2<Float>(u, texV))
             }
