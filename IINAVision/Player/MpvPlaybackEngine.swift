@@ -220,9 +220,11 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     // MARK: - Internal Lifecycle (called on mpvQueue)
 
     private func configureAudioSession() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .moviePlayback, options: [])
-        try? session.setActive(true)
+        mpvQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+            try? session.setActive(true)
+        }
     }
 
     private func destroyCurrentMpvLocked() {
