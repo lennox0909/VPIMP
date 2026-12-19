@@ -45,10 +45,7 @@ struct ContentView: View {
             .tag(VisionMainTab.history)
         }
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
-            Task { await syncDisplaySurface() }
-        }
-        .onChange(of: viewModel.aiSettings.useSystemEnvironment) { _, _ in
-            Task { await syncDisplaySurface() }
+            syncDisplaySurface()
         }
         .onChange(of: viewModel.aiSettings) { _, _ in
             viewModel.persistCurrentState()
@@ -250,12 +247,9 @@ struct ContentView: View {
                 }
             }
 
-            // Adaptive toggle row: only shows toggles relevant to the active screen mode
-            HStack(spacing: 18) {
+            // Native visionOS Environment (Moon / Digital Crown) is always built-in
+            HStack(spacing: 24) {
                 Toggle("AI 2D → 3D", isOn: $viewModel.aiSettings.isAIEnabled.animation(.easeInOut(duration: 0.2)))
-                if viewModel.viewingMode == .aiStereo3D {
-                    Toggle("原生環境（月球／旋鈕）", isOn: $viewModel.aiSettings.useSystemEnvironment)
-                }
                 Toggle("暗房調光", isOn: $viewModel.aiSettings.dimSurroundings)
             }
             .toggleStyle(.switch)
@@ -371,40 +365,14 @@ struct ContentView: View {
 
     private func switchViewingMode(to mode: SpatialViewingMode) async {
         viewModel.viewingMode = mode
-        // Curved IMAX & 180° Dome require ImmersiveSpace; Planar cinema can use Native Environment (Moon + Crown)
-        if mode != .aiStereo3D {
-            viewModel.aiSettings.useSystemEnvironment = false
-        }
         viewModel.persistCurrentState()
-        await syncDisplaySurface()
+        syncDisplaySurface()
     }
 
-    private func syncDisplaySurface() async {
-        guard viewModel.currentURL != nil, !viewModel.isSwitchingDisplaySurface else { return }
-        let wantNativeWindow = viewModel.aiSettings.useSystemEnvironment && viewModel.viewingMode == .aiStereo3D
-
-        viewModel.isSwitchingDisplaySurface = true
-        defer { viewModel.isSwitchingDisplaySurface = false }
-
-        if wantNativeWindow {
-            if viewModel.isImmersiveSpaceOpen {
-                await dismissImmersiveSpace()
-                viewModel.isImmersiveSpaceOpen = false
-            }
-            if !viewModel.isStereoWindowOpen {
-                openWindow(id: IINAVisionApp.stereoWindowID)
-            }
-        } else {
-            if viewModel.isStereoWindowOpen {
-                dismissWindow(id: IINAVisionApp.stereoWindowID)
-                viewModel.isStereoWindowOpen = false
-            }
-            if !viewModel.isImmersiveSpaceOpen {
-                let result = await openImmersiveSpace(id: IINAVisionApp.immersiveSpaceID)
-                if case .opened = result {
-                    viewModel.isImmersiveSpaceOpen = true
-                }
-            }
+    private func syncDisplaySurface() {
+        guard viewModel.currentURL != nil else { return }
+        if !viewModel.isStereoWindowOpen {
+            openWindow(id: IINAVisionApp.stereoWindowID)
         }
     }
 }
