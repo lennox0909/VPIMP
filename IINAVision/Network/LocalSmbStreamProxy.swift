@@ -195,17 +195,31 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
             let reader = client.fileReader(path: innerPath)
             defer { Task { _ = try? await reader.close() } }
 
-            let chunkSize = 256 * 1024
-            var offset = UInt64(range.start)
-            var remaining = contentLength
+            // Pipelined 1 MB SMB read-ahead: fetch chunk N+1 from NAS while sending chunk N to libmpv
+            let chunkSize: Int64 = 1024 * 1024
+            var nextReadOffset = UInt64(range.start)
+            var remainingToRead = contentLength
 
-            while remaining > 0 {
-                let toRead = UInt32(min(Int64(chunkSize), remaining))
-                let chunk = try await reader.read(offset: offset, length: toRead)
+            func scheduleNextChunk() -> Task<Data, Error>? {
+                guard remainingToRead > 0 else { return nil }
+                let len = UInt32(min(chunkSize, remainingToRead))
+                let off = nextReadOffset
+                nextReadOffset += UInt64(len)
+                remainingToRead -= Int64(len)
+                return Task {
+                    try await reader.read(offset: off, length: len)
+                }
+            }
+
+            var inflight = scheduleNextChunk()
+            while let currentTask = inflight {
+                let chunk = try await currentTask.value
                 if chunk.isEmpty { break }
-                if !(await sendData(connection, chunk)) { break }
-                offset += UInt64(chunk.count)
-                remaining -= Int64(chunk.count)
+                inflight = scheduleNextChunk()
+                if !(await sendData(connection, chunk)) {
+                    inflight?.cancel()
+                    break
+                }
             }
             connection.cancel()
         } catch {

@@ -2,6 +2,7 @@ import AVFoundation
 import CoreVideo
 import Foundation
 import Libmpv
+import QuartzCore
 import os
 
 struct SendablePixelBuffer: @unchecked Sendable {
@@ -23,11 +24,17 @@ struct MediaTrackInfo: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Thread-safe libmpv playback engine (MPVKit) for visionOS.
-/// Decodes MKV, MP4, MOV, BluRay, TrueHD 7.1 Atmos, DTS, AC-3, HEVC, AV1, PGS/ASS/SRT
-/// with VideoToolbox hardware decoding and renders into zero-copy IOSurface CVPixelBuffers
-/// shared across 2D Metal view, RealityKit 3D LowLevelTexture, and Core ML DepthAnythingV2.
+/// High-performance dual-backend libmpv playback engine for Apple Vision Pro:
+/// - 2D Window mode: 100% GPU-accelerated (`vo=gpu-next` + `gpu-context=moltenvk` + `hwdec=videotoolbox`) into CAMetalLayer
+/// - 3D Immersive mode: Fast triple-buffered IOSurface render (`vo=libmpv` + `sws-fast=yes` + `report_swap`)
+///   feeding RealityKit LowLevelTexture & Core ML DepthAnythingV2SmallF16.
 final class MpvPlaybackEngine: @unchecked Sendable {
+
+    enum BackendMode: Equatable {
+        case none
+        case gpuMetalLayer(ObjectIdentifier)
+        case realityKitTexture
+    }
 
     struct Callbacks {
         var onTimeUpdate: (@Sendable (Double) -> Void)?
@@ -41,9 +48,18 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     private var mpv: OpaquePointer?
     private var renderContext: OpaquePointer?
+    private var backendMode: BackendMode = .none
+    private weak var attachedMetalLayer: CAMetalLayer?
+    private var generation: UInt64 = 0
+
+    // Remember active media so switching 2D GPU <-> 3D RealityKit resumes seamlessly
+    private var currentTargetURL: String?
+    private var currentHttpHeaders: [String: String] = [:]
+    private var lastKnownTimeSec: Double = 0.0
+    private var desiredRate: Float = 1.0
+    private var desiredPaused: Bool = false
 
     private let mpvQueue = DispatchQueue(label: "io.iina.vision.mpv.cmd", qos: .userInitiated)
-    private let eventQueue = DispatchQueue(label: "io.iina.vision.mpv.events", qos: .utility)
     private let renderQueue = DispatchQueue(label: "io.iina.vision.mpv.render", qos: .userInteractive)
 
     private struct FrameState: @unchecked Sendable {
@@ -54,6 +70,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         var height: Int = 0
         var frameSerial: UInt64 = 0
         var renderScheduled: Bool = false
+        var activeGeneration: UInt64 = 0
         var isDestroyed: Bool = false
     }
 
@@ -63,7 +80,6 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     init() {
         configureAudioSession()
-        setupMpv()
     }
 
     deinit {
@@ -94,34 +110,60 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         return (wrapped.buffer, serial)
     }
 
+    // MARK: - Backend Switching (2D MoltenVK GPU vs 3D RealityKit Texture)
+
+    func attachMetalLayer(_ layer: CAMetalLayer) {
+        let layerID = ObjectIdentifier(layer)
+        mpvQueue.async { [weak self] in
+            guard let self else { return }
+            if self.backendMode == .gpuMetalLayer(layerID), self.mpv != nil {
+                return
+            }
+            self.attachedMetalLayer = layer
+            self.recreateMpv(mode: .gpuMetalLayer(layerID), metalLayer: layer)
+        }
+    }
+
+    func attachRealityKitMode() {
+        mpvQueue.async { [weak self] in
+            guard let self else { return }
+            if self.backendMode == .realityKitTexture, self.mpv != nil {
+                return
+            }
+            self.attachedMetalLayer = nil
+            self.recreateMpv(mode: .realityKitTexture, metalLayer: nil)
+        }
+    }
+
     // MARK: - Playback Controls
 
     func load(urlString: String, httpHeaders: [String: String] = [:], startPositionSec: Double = 0.0) {
         mpvQueue.async { [weak self] in
-            guard let self, let mpv = self.mpv else { return }
+            guard let self else { return }
+            self.currentTargetURL = urlString
+            self.currentHttpHeaders = httpHeaders
+            self.lastKnownTimeSec = startPositionSec
+            self.desiredPaused = false
 
-            if httpHeaders.isEmpty {
-                mpv_set_option_string(mpv, "http-header-fields", "")
-            } else {
-                let joined = httpHeaders.map { "\($0.key): \($0.value)" }.joined(separator: ",")
-                mpv_set_option_string(mpv, "http-header-fields", joined)
+            if self.mpv == nil {
+                if let layer = self.attachedMetalLayer {
+                    self.recreateMpv(mode: .gpuMetalLayer(ObjectIdentifier(layer)), metalLayer: layer)
+                    return
+                } else {
+                    self.recreateMpv(mode: .realityKitTexture, metalLayer: nil)
+                    return
+                }
             }
 
-            if startPositionSec >= 5.0 {
-                mpv_set_option_string(mpv, "start", String(format: "%.2f", startPositionSec))
-            } else {
-                mpv_set_option_string(mpv, "start", "none")
-            }
-
-            var pauseFlag: Int32 = 0
-            mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &pauseFlag)
-            self.command(["loadfile", urlString, "replace"])
+            self.issueLoadLocked(urlString: urlString, httpHeaders: httpHeaders, startSec: startPositionSec)
         }
     }
 
     func setPaused(_ paused: Bool) {
         mpvQueue.async { [weak self] in
-            guard let self, let mpv = self.mpv else { return }
+            guard let self else { return }
+            self.desiredPaused = paused
+            guard let mpv = self.mpv else { return }
             var flag: Int32 = paused ? 1 : 0
             mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &flag)
         }
@@ -130,13 +172,18 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     func seek(to seconds: Double) {
         mpvQueue.async { [weak self] in
             guard let self else { return }
-            self.command(["seek", String(format: "%.3f", max(0, seconds)), "absolute"])
+            let clamped = max(0, seconds)
+            self.lastKnownTimeSec = clamped
+            guard self.mpv != nil else { return }
+            self.command(["seek", String(format: "%.3f", clamped), "absolute"])
         }
     }
 
     func setRate(_ rate: Float) {
         mpvQueue.async { [weak self] in
-            guard let self, let mpv = self.mpv else { return }
+            guard let self else { return }
+            self.desiredRate = rate
+            guard let mpv = self.mpv else { return }
             var val = Double(rate)
             mpv_set_property(mpv, "speed", MPV_FORMAT_DOUBLE, &val)
         }
@@ -145,22 +192,14 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     func selectAudioTrack(_ trackId: Int) {
         mpvQueue.async { [weak self] in
             guard let self, let mpv = self.mpv else { return }
-            if trackId <= 0 {
-                mpv_set_property_string(mpv, "aid", "no")
-            } else {
-                mpv_set_property_string(mpv, "aid", "\(trackId)")
-            }
+            mpv_set_property_string(mpv, "aid", trackId <= 0 ? "no" : "\(trackId)")
         }
     }
 
     func selectSubtitleTrack(_ trackId: Int) {
         mpvQueue.async { [weak self] in
             guard let self, let mpv = self.mpv else { return }
-            if trackId <= 0 {
-                mpv_set_property_string(mpv, "sid", "no")
-            } else {
-                mpv_set_property_string(mpv, "sid", "\(trackId)")
-            }
+            mpv_set_property_string(mpv, "sid", trackId <= 0 ? "no" : "\(trackId)")
         }
     }
 
@@ -168,24 +207,17 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         let alreadyDestroyed = frameState.withLock { state -> Bool in
             if state.isDestroyed { return true }
             state.isDestroyed = true
+            state.activeGeneration &+= 1
             return false
         }
         if alreadyDestroyed { return }
 
         mpvQueue.sync {
-            if let rc = renderContext {
-                mpv_render_context_set_update_callback(rc, nil, nil)
-                mpv_render_context_free(rc)
-                renderContext = nil
-            }
-            if let handle = mpv {
-                mpv_terminate_destroy(handle)
-                mpv = nil
-            }
+            self.destroyCurrentMpvLocked()
         }
     }
 
-    // MARK: - Setup
+    // MARK: - Internal Lifecycle (called on mpvQueue)
 
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
@@ -193,49 +225,99 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         try? session.setActive(true)
     }
 
-    private func setupMpv() {
+    private func destroyCurrentMpvLocked() {
+        generation &+= 1
+        let gen = generation
+        frameState.withLock { state in
+            state.activeGeneration = gen
+            state.renderScheduled = false
+        }
+
+        if let rc = renderContext {
+            mpv_render_context_set_update_callback(rc, nil, nil)
+            mpv_render_context_free(rc)
+            renderContext = nil
+        }
+        if let handle = mpv {
+            mpv_terminate_destroy(handle)
+            mpv = nil
+        }
+        backendMode = .none
+    }
+
+    private func recreateMpv(mode: BackendMode, metalLayer: CAMetalLayer?) {
+        destroyCurrentMpvLocked()
+
         guard let handle = mpv_create() else { return }
         self.mpv = handle
+        self.backendMode = mode
 
-        mpv_set_option_string(handle, "vo", "libmpv")
-        mpv_set_option_string(handle, "hwdec", "videotoolbox-copy")
+        // Common high-throughput playback options
         mpv_set_option_string(handle, "ao", "audiounit")
         mpv_set_option_string(handle, "audio-channels", "auto-safe")
         mpv_set_option_string(handle, "keep-open", "yes")
         mpv_set_option_string(handle, "cache", "yes")
-        mpv_set_option_string(handle, "demuxer-max-bytes", "64MiB")
-        mpv_set_option_string(handle, "demuxer-max-back-bytes", "16MiB")
+        mpv_set_option_string(handle, "cache-secs", "25")
+        mpv_set_option_string(handle, "demuxer-readahead-secs", "20")
+        mpv_set_option_string(handle, "demuxer-max-bytes", "128MiB")
+        mpv_set_option_string(handle, "demuxer-max-back-bytes", "32MiB")
         mpv_set_option_string(handle, "network-timeout", "20")
         mpv_set_option_string(handle, "sub-auto", "fuzzy")
-        mpv_set_option_string(handle, "tone-mapping", "bt.2446a")
-        mpv_set_option_string(handle, "sws-scaler", "fast-bilinear")
+        mpv_set_option_string(handle, "subs-match-os-language", "yes")
+        mpv_set_option_string(handle, "subs-fallback", "yes")
+        mpv_set_option_string(handle, "profile", "fast")
+        mpv_set_option_string(handle, "vd-lavc-threads", "0")
+
+        switch mode {
+        case .gpuMetalLayer:
+            // 100% GPU-accelerated rendering via MoltenVK + VideoToolbox into CAMetalLayer
+            if var layerRef = metalLayer {
+                mpv_set_option(handle, "wid", MPV_FORMAT_INT64, &layerRef)
+            }
+            mpv_set_option_string(handle, "vo", "gpu-next")
+            mpv_set_option_string(handle, "gpu-api", "vulkan")
+            mpv_set_option_string(handle, "gpu-context", "moltenvk")
+            mpv_set_option_string(handle, "hwdec", "videotoolbox")
+            mpv_set_option_string(handle, "target-colorspace-hint", "no")
+
+        case .realityKitTexture:
+            // Fast IOSurface SW render for RealityKit 3D LowLevelTexture + Core ML depth
+            mpv_set_option_string(handle, "vo", "libmpv")
+            mpv_set_option_string(handle, "hwdec", "videotoolbox-copy")
+            mpv_set_option_string(handle, "sws-scaler", "fast-bilinear")
+            mpv_set_option_string(handle, "sws-fast", "yes")
+
+        case .none:
+            break
+        }
 
         let initStatus = mpv_initialize(handle)
         guard initStatus >= 0 else {
             mpv_terminate_destroy(handle)
             self.mpv = nil
+            self.backendMode = .none
             return
         }
 
-        // Software render context into IOSurface-backed BGRA CVPixelBuffer
-        let apiTypePtr = strdup(MPV_RENDER_API_TYPE_SW)
-        defer { free(apiTypePtr) }
+        if mode == .realityKitTexture {
+            let apiTypePtr = strdup(MPV_RENDER_API_TYPE_SW)
+            defer { free(apiTypePtr) }
 
-        var params: [mpv_render_param] = [
-            mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: apiTypePtr),
-            mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
-        ]
+            var params: [mpv_render_param] = [
+                mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: apiTypePtr),
+                mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil)
+            ]
 
-        var rc: OpaquePointer?
-        let rcStatus = mpv_render_context_create(&rc, handle, &params)
-        if rcStatus >= 0, let rc {
-            self.renderContext = rc
-            let ctx = Unmanaged.passUnretained(self).toOpaque()
-            mpv_render_context_set_update_callback(rc, { rawCtx in
-                guard let rawCtx else { return }
-                let engine = Unmanaged<MpvPlaybackEngine>.fromOpaque(rawCtx).takeUnretainedValue()
-                engine.scheduleFrameRender()
-            }, ctx)
+            var rc: OpaquePointer?
+            if mpv_render_context_create(&rc, handle, &params) >= 0, let rc {
+                self.renderContext = rc
+                let ctx = Unmanaged.passUnretained(self).toOpaque()
+                mpv_render_context_set_update_callback(rc, { rawCtx in
+                    guard let rawCtx else { return }
+                    let engine = Unmanaged<MpvPlaybackEngine>.fromOpaque(rawCtx).takeUnretainedValue()
+                    engine.scheduleFrameRender()
+                }, ctx)
+            }
         }
 
         mpv_observe_property(handle, 1, "time-pos", MPV_FORMAT_DOUBLE)
@@ -246,33 +328,60 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_observe_property(handle, 6, "aid", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 7, "sid", MPV_FORMAT_INT64)
 
-        startEventLoop()
+        let myGen = generation
+        startEventLoop(for: handle, generation: myGen)
+
+        if let url = currentTargetURL {
+            issueLoadLocked(urlString: url, httpHeaders: currentHttpHeaders, startSec: lastKnownTimeSec)
+        }
     }
 
-    private func startEventLoop() {
-        eventQueue.async { [weak self] in
+    private func issueLoadLocked(urlString: String, httpHeaders: [String: String], startSec: Double) {
+        guard let mpv else { return }
+        if httpHeaders.isEmpty {
+            mpv_set_option_string(mpv, "http-header-fields", "")
+        } else {
+            let joined = httpHeaders.map { "\($0.key): \($0.value)" }.joined(separator: ",")
+            mpv_set_option_string(mpv, "http-header-fields", joined)
+        }
+
+        if startSec >= 2.0 {
+            mpv_set_option_string(mpv, "start", String(format: "%.2f", startSec))
+        } else {
+            mpv_set_option_string(mpv, "start", "none")
+        }
+
+        var speedVal = Double(desiredRate)
+        mpv_set_property(mpv, "speed", MPV_FORMAT_DOUBLE, &speedVal)
+        var pauseFlag: Int32 = desiredPaused ? 1 : 0
+        mpv_set_property(mpv, "pause", MPV_FORMAT_FLAG, &pauseFlag)
+        command(["loadfile", urlString, "replace"])
+    }
+
+    private func startEventLoop(for handle: OpaquePointer, generation myGen: UInt64) {
+        let loopQueue = DispatchQueue(label: "io.iina.vision.mpv.events.\(myGen)", qos: .utility)
+        loopQueue.async { [weak self] in
             while let self {
-                let destroyed = self.frameState.withLock { $0.isDestroyed }
-                if destroyed { break }
-                guard let handle = self.mpv else { break }
+                let valid = self.frameState.withLock { !$0.isDestroyed && $0.activeGeneration == myGen }
+                if !valid { break }
 
                 guard let eventPtr = mpv_wait_event(handle, 0.25) else { continue }
                 let event = eventPtr.pointee
                 if event.event_id == MPV_EVENT_NONE { continue }
                 if event.event_id == MPV_EVENT_SHUTDOWN { break }
 
-                self.handleEvent(event)
+                self.handleEvent(event, handle: handle)
             }
         }
     }
 
-    private func handleEvent(_ event: mpv_event) {
+    private func handleEvent(_ event: mpv_event, handle: OpaquePointer) {
         let cbs = callbackLock.withLock { $0 }
 
         switch event.event_id {
         case MPV_EVENT_FILE_LOADED:
-            refreshVideoDimensions()
-            refreshTrackList()
+            refreshVideoDimensions(handle: handle)
+            refreshTrackList(handle: handle)
             cbs.onFileLoaded?()
 
         case MPV_EVENT_END_FILE:
@@ -291,6 +400,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             switch name {
             case "time-pos":
                 if prop.format == MPV_FORMAT_DOUBLE, let val = prop.data?.assumingMemoryBound(to: Double.self).pointee {
+                    self.lastKnownTimeSec = val
                     cbs.onTimeUpdate?(val)
                 }
             case "duration":
@@ -302,9 +412,9 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                     cbs.onPauseUpdate?(val != 0)
                 }
             case "video-params/w", "video-params/h":
-                refreshVideoDimensions()
+                refreshVideoDimensions(handle: handle)
             case "aid", "sid":
-                refreshTrackList()
+                refreshTrackList(handle: handle)
             default:
                 break
             }
@@ -314,17 +424,16 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    private func refreshVideoDimensions() {
-        guard let handle = mpv else { return }
+    private func refreshVideoDimensions(handle: OpaquePointer) {
         var w: Int64 = 0
         var h: Int64 = 0
         mpv_get_property(handle, "video-params/w", MPV_FORMAT_INT64, &w)
         mpv_get_property(handle, "video-params/h", MPV_FORMAT_INT64, &h)
         guard w > 0, h > 0 else { return }
 
-        // Cap SW render target at 1920x1080 preserving aspect ratio for smooth 24-60fps + AI 3D
-        let maxW = 1920.0
-        let maxH = 1080.0
+        // Cap RealityKit SW texture at 1280x720 for ultra-smooth 60fps alongside Core ML DepthAnythingV2
+        let maxW = 1280.0
+        let maxH = 720.0
         let scale = min(1.0, min(maxW / Double(w), maxH / Double(h)))
         let targetW = max(2, (Int(Double(w) * scale) / 2) * 2)
         let targetH = max(2, (Int(Double(h) * scale) / 2) * 2)
@@ -333,7 +442,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             if state.width != targetW || state.height != targetH {
                 state.width = targetW
                 state.height = targetH
-                state.buffers = Self.allocateDoubleBuffers(width: targetW, height: targetH)
+                state.buffers = Self.allocateTripleBuffers(width: targetW, height: targetH)
                 state.writeIndex = 0
             }
         }
@@ -342,8 +451,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         cbs.onVideoSizeUpdate?(Int(w), Int(h))
     }
 
-    private func refreshTrackList() {
-        guard let handle = mpv else { return }
+    private func refreshTrackList(handle: OpaquePointer) {
         var count: Int64 = 0
         guard mpv_get_property(handle, "track-list/count", MPV_FORMAT_INT64, &count) >= 0, count > 0 else {
             return
@@ -385,7 +493,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         return String(cString: ptr)
     }
 
-    // MARK: - Frame Rendering
+    // MARK: - RealityKit 3D Software Frame Rendering (Triple-Buffered + report_swap)
 
     private func scheduleFrameRender() {
         let shouldEnqueue = frameState.withLock { state -> Bool in
@@ -416,7 +524,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                 let h = state.height > 0 ? state.height : 720
                 state.width = w
                 state.height = h
-                state.buffers = Self.allocateDoubleBuffers(width: w, height: h)
+                state.buffers = Self.allocateTripleBuffers(width: w, height: h)
                 state.writeIndex = 0
             }
             guard !state.buffers.isEmpty else { return nil }
@@ -449,6 +557,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                 mpv_render_context_render(rc, &params)
             }
         }
+        mpv_render_context_report_swap(rc)
 
         frameState.withLock { state in
             state.latestBuffer = wrappedBuffer
@@ -476,7 +585,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    private static func allocateDoubleBuffers(width: Int, height: Int) -> [SendablePixelBuffer] {
+    private static func allocateTripleBuffers(width: Int, height: Int) -> [SendablePixelBuffer] {
         let attrs: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey: width,
@@ -485,7 +594,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             kCVPixelBufferIOSurfacePropertiesKey: [:]
         ]
         var result: [SendablePixelBuffer] = []
-        for _ in 0..<2 {
+        for _ in 0..<3 {
             var pb: CVPixelBuffer?
             if CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb) == kCVReturnSuccess,
                let pb {

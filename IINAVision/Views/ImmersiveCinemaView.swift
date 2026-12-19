@@ -139,6 +139,7 @@ struct ImmersiveCinemaView: View {
                     mat.color = .init(tint: .white, texture: .init(resource))
                     entity?.model?.materials = [mat]
                 }
+                viewModel.mpvEngine.attachRealityKitMode()
                 textureBridge.start(engine: viewModel.mpvEngine)
             }
         } update: { _ in
