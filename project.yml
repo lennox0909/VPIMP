@@ -72,3 +72,4 @@ targets:
       - sdk: CoreVideo.framework
       - sdk: Accelerate.framework
       - sdk: Network.framework
+    scheme: {}

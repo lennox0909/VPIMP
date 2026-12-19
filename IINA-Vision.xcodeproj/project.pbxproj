@@ -32,10 +32,12 @@
 		B993AEEA637184AB374BF899 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AB7AA61B3E94C3812F5F0EE /* ContentView.swift */; };
 		BDB5E0793515ECFEEF25D6A7 /* RealityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5C07281C6456E583D6E761CD /* RealityKit.framework */; };
 		BE61185EA21AA5E98029983A /* LanServerDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7556C51D578A29E9D8FB5725 /* LanServerDiscovery.swift */; };
+		C10C9440A273C87143234E0D /* StereoDIBRSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93358A6DA90838A787F13CAD /* StereoDIBRSynthesizer.swift */; };
 		C26575D1AB72E4C13A4DEF68 /* SpatialViewingMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A666DC9451302355761A611 /* SpatialViewingMode.swift */; };
 		C811623995709C710CBC0751 /* SpatialPlayerViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1043A18CAB489ACD3376A2A1 /* SpatialPlayerViewModel.swift */; };
 		CABA6EE18A54E55A67D77E97 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3AAB9673EE421F23FC690A2F /* AVFoundation.framework */; };
 		DA8BB51CCE4A7C24EE26EDC1 /* LocalSmbStreamProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACC416608C743EDC3FFAAAE /* LocalSmbStreamProxy.swift */; };
+		DC900D70023EF728C7CF0A7B /* StereoCinemaMaterial.usda in Resources */ = {isa = PBXBuildFile; fileRef = 6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */; };
 		FB0FFE37C8C1A37E35D15C62 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EEB24051A521D4732A0D1492 /* Vision.framework */; };
 		FE7C41888942C1D501BBF6D2 /* AIDepthEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BCC14F18F1215000B5EA8EE /* AIDepthEstimator.swift */; };
 /* End PBXBuildFile section */
@@ -46,7 +48,7 @@
 		0BCC14F18F1215000B5EA8EE /* AIDepthEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIDepthEstimator.swift; sourceTree = "<group>"; };
 		1043A18CAB489ACD3376A2A1 /* SpatialPlayerViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialPlayerViewModel.swift; sourceTree = "<group>"; };
 		1159FF690E612F3C217F4B9B /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
-		1377163684AB45CB6B5BAD71 /* IINA-Leno.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "IINA-Leno.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		1377163684AB45CB6B5BAD71 /* IINAVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = IINAVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1C7DB839418736131A41DE57 /* AVKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVKit.framework; path = System/Library/Frameworks/AVKit.framework; sourceTree = SDKROOT; };
 		226CAD447EEC63168C0111AA /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Accelerate.framework; path = System/Library/Frameworks/Accelerate.framework; sourceTree = SDKROOT; };
 		233364C0F639D4128B1DE35B /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
@@ -61,14 +63,16 @@
 		5138656376F9BA2E3DE33740 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		5C07281C6456E583D6E761CD /* RealityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = RealityKit.framework; path = System/Library/Frameworks/RealityKit.framework; sourceTree = SDKROOT; };
 		609446CE315EEF2148308C8E /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
+		6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */ = {isa = PBXFileReference; path = StereoCinemaMaterial.usda; sourceTree = "<group>"; };
 		6C9FF4B30ACFBE78F1DB5AF7 /* MpvPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MpvPlaybackEngine.swift; sourceTree = "<group>"; };
 		6ED936946C4105380313E412 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		7556C51D578A29E9D8FB5725 /* LanServerDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanServerDiscovery.swift; sourceTree = "<group>"; };
 		7C80E5F61A498EFEAC32E9CE /* NetworkModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkModels.swift; sourceTree = "<group>"; };
 		83E643168CA953CA9F6EC682 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		93358A6DA90838A787F13CAD /* StereoDIBRSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoDIBRSynthesizer.swift; sourceTree = "<group>"; };
 		9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveCinemaView.swift; sourceTree = "<group>"; };
 		D3E4631C218250CB70719C67 /* WatchHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHistoryView.swift; sourceTree = "<group>"; };
-		D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = DepthAnythingV2SmallF16.mlpackage; sourceTree = "<group>"; };
+		D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */ = {isa = PBXFileReference; path = DepthAnythingV2SmallF16.mlpackage; sourceTree = "<group>"; };
 		E631C69108CB157561E83BD3 /* WebDavService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDavService.swift; sourceTree = "<group>"; };
 		EEB24051A521D4732A0D1492 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		FACC416608C743EDC3FFAAAE /* LocalSmbStreamProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSmbStreamProxy.swift; sourceTree = "<group>"; };
@@ -129,6 +133,7 @@
 		7E9EA7F4DF0C978148FF0B83 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */,
 				87164D2E86E6A1D9C4327B0D /* Models */,
 			);
 			path = Resources;
@@ -146,6 +151,7 @@
 			isa = PBXGroup;
 			children = (
 				07AB4948AD42717C12D98257 /* SpatialCinemaMeshBuilder.swift */,
+				93358A6DA90838A787F13CAD /* StereoDIBRSynthesizer.swift */,
 			);
 			path = Spatial;
 			sourceTree = "<group>";
@@ -218,7 +224,7 @@
 		F27E5697D41374ED1E2E5D15 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				1377163684AB45CB6B5BAD71 /* IINA-Leno.app */,
+				1377163684AB45CB6B5BAD71 /* IINAVision.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -231,6 +237,7 @@
 			buildConfigurationList = F7D399FA56BB21D3D9B51604 /* Build configuration list for PBXNativeTarget "IINAVision" */;
 			buildPhases = (
 				A5F237FF11C9DB5BED822A45 /* Sources */,
+				BFE47311B6B3E7503BEDE555 /* Resources */,
 				6042967F1015E5983EA8A49F /* Frameworks */,
 			);
 			buildRules = (
@@ -243,7 +250,7 @@
 				57C583E26E4615033528F173 /* MPVKit */,
 			);
 			productName = IINAVision;
-			productReference = 1377163684AB45CB6B5BAD71 /* IINA-Leno.app */;
+			productReference = 1377163684AB45CB6B5BAD71 /* IINAVision.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -254,6 +261,8 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+				};
 			};
 			buildConfigurationList = 4F6F6512C825332E353ABB33 /* Build configuration list for PBXProject "IINA-Vision" */;
 			developmentRegion = en;
@@ -278,6 +287,17 @@
 		};
 /* End PBXProject section */
 
+/* Begin PBXResourcesBuildPhase section */
+		BFE47311B6B3E7503BEDE555 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DC900D70023EF728C7CF0A7B /* StereoCinemaMaterial.usda in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		A5F237FF11C9DB5BED822A45 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -298,6 +318,7 @@
 				1AEBC74D5EC03A1CDDAACF26 /* SpatialCinemaMeshBuilder.swift in Sources */,
 				C811623995709C710CBC0751 /* SpatialPlayerViewModel.swift in Sources */,
 				C26575D1AB72E4C13A4DEF68 /* SpatialViewingMode.swift in Sources */,
+				C10C9440A273C87143234E0D /* StereoDIBRSynthesizer.swift in Sources */,
 				35FAB14F958388ECA6D16453 /* WatchHistoryStore.swift in Sources */,
 				81EC0A3EE462E899429E84AC /* WatchHistoryView.swift in Sources */,
 				13674C0CB9C948B6CE5D02F1 /* WebDavService.swift in Sources */,
@@ -370,7 +391,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				DEVELOPMENT_TEAM = 42G29B8J9B;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IINAVision/Info.plist;
@@ -456,7 +476,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				DEVELOPMENT_TEAM = 42G29B8J9B;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = IINAVision/Info.plist;

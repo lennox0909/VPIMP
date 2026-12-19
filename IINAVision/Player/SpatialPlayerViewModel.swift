@@ -45,12 +45,8 @@ final class SpatialPlayerViewModel {
     private var lastSavedSec: Double = -10.0
     private var lastDepthFrameSerial: UInt64 = 0
 
-    // Latest AI depth map grid (40 x 24 normalized 0...1)
-    var depthGrid: [Float] = [Float](
-        repeating: 0.35,
-        count: AIDepthEstimator.gridWidth * AIDepthEstimator.gridHeight
-    )
-    var depthUpdateCounter: Int = 0
+    // Latest full-resolution AI depth map (518x392) for GPU Metal Stereo DIBR
+    var latestDepthFrame: DepthMapFrame?
     var depthEngineLabel: String = ""
 
     private var depthTimer: Timer?
@@ -280,6 +276,7 @@ final class SpatialPlayerViewModel {
         selectedSubtitleTrackId = 0
         durationSec = 0
         lastSavedSec = -10.0
+        latestDepthFrame = nil
         depthEstimator.resetSmoothing()
 
         let savedEntry = WatchHistoryStore.entry(for: activeMediaKey)
@@ -384,12 +381,9 @@ final class SpatialPlayerViewModel {
         }
         lastDepthFrameSerial = latest.serial
 
-        let smoothing = aiSettings.temporalSmoothing
-        depthEstimator.estimateDepth(from: latest.buffer, smoothing: smoothing) { [weak self] grid in
+        depthEstimator.estimateDepthFrame(from: latest.buffer) { [weak self] depthFrame in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.depthGrid = grid
-                self.depthUpdateCounter &+= 1
+                self?.latestDepthFrame = depthFrame
             }
         }
     }

@@ -1,0 +1,68 @@
+#usda 1.6
+(
+    defaultPrim = "Root"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Root"
+{
+    def Material "StereoCinemaMaterial"
+    {
+        asset inputs:LeftTexture (
+            customData = {
+                dictionary realitykit = {
+                    float2 positionInSubgraph = (-600, -150)
+                }
+            }
+        )
+        asset inputs:RightTexture (
+            customData = {
+                dictionary realitykit = {
+                    float2 positionInSubgraph = (-600, 150)
+                }
+            }
+        )
+        token outputs:mtlx:surface.connect = </Root/StereoCinemaMaterial/UnlitSurface.outputs:out>
+        token outputs:realitykit:vertex
+
+        def Shader "LeftImage"
+        {
+            uniform token info:id = "ND_image_color3"
+            asset inputs:file.connect = </Root/StereoCinemaMaterial.inputs:LeftTexture>
+            string inputs:filtertype = "linear"
+            string inputs:uaddressmode = "clamp"
+            string inputs:vaddressmode = "clamp"
+            color3f outputs:out
+        }
+
+        def Shader "RightImage"
+        {
+            uniform token info:id = "ND_image_color3"
+            asset inputs:file.connect = </Root/StereoCinemaMaterial.inputs:RightTexture>
+            string inputs:filtertype = "linear"
+            string inputs:uaddressmode = "clamp"
+            string inputs:vaddressmode = "clamp"
+            color3f outputs:out
+        }
+
+        def Shader "CameraIndexSwitch"
+        {
+            uniform token info:id = "ND_realitykit_geometry_switch_cameraindex_color3"
+            color3f inputs:left.connect = </Root/StereoCinemaMaterial/LeftImage.outputs:out>
+            color3f inputs:mono.connect = </Root/StereoCinemaMaterial/LeftImage.outputs:out>
+            color3f inputs:right.connect = </Root/StereoCinemaMaterial/RightImage.outputs:out>
+            color3f outputs:out
+        }
+
+        def Shader "UnlitSurface"
+        {
+            uniform token info:id = "ND_realitykit_unlit_surfaceshader"
+            bool inputs:applyPostProcessToneMap = 0
+            color3f inputs:color.connect = </Root/StereoCinemaMaterial/CameraIndexSwitch.outputs:out>
+            bool inputs:hasPremultipliedAlpha = 0
+            float inputs:opacity = 1
+            token outputs:out
+        }
+    }
+}
