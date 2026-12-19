@@ -380,7 +380,7 @@ struct ContentView: View {
     }
 
     private func syncDisplaySurface() async {
-        guard viewModel.currentURL != nil else { return }
+        guard viewModel.currentURL != nil, !viewModel.isSwitchingDisplaySurface else { return }
         let wantNativeWindow = viewModel.aiSettings.useSystemEnvironment && viewModel.viewingMode == .aiStereo3D
 
         viewModel.isSwitchingDisplaySurface = true
