@@ -12,13 +12,12 @@ struct IINAVisionApp: App {
         WindowGroup {
             ContentView(viewModel: viewModel)
         }
-        .defaultSize(width: 960, height: 740)
+        .defaultSize(width: 860, height: 540)
 
         WindowGroup(id: Self.stereoWindowID) {
             StereoScreenWindowView(viewModel: viewModel)
         }
         .windowStyle(.plain)
-        .windowResizability(.contentMinSize)
         .defaultSize(width: 1440, height: 810)
 
         ImmersiveSpace(id: Self.immersiveSpaceID) {

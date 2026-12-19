@@ -32,6 +32,7 @@ final class SpatialPlayerViewModel {
     var isStereoWindowOpen: Bool = false
     var isControlWindowOpen: Bool = true
     var isSwitchingDisplaySurface: Bool = false
+    var requestedWindowScalePreset: Float? = nil
     var aiSettings = AIDepthSettings()
 
     // Watch history & active media metadata

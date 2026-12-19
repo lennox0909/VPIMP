@@ -229,50 +229,86 @@ struct ContentView: View {
     }
 
     private var immersiveStatusPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Label(viewModel.viewingMode.rawValue, systemImage: viewModel.viewingMode.systemImage)
                     .font(.headline)
                 Spacer()
-                Text(viewModel.depthEngineLabel)
-                    .font(.caption)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.blue.opacity(0.18), in: Capsule())
+                if viewModel.aiSettings.isAIEnabled {
+                    Text(viewModel.depthEngineLabel)
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(.blue.opacity(0.18), in: Capsule())
+                        .lineLimit(1)
+                } else {
+                    Text("2D 原畫質模式")
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(.white.opacity(0.12), in: Capsule())
+                }
             }
 
-            HStack(spacing: 16) {
-                Toggle("AI 即時 2D → 3D 景深", isOn: $viewModel.aiSettings.isAIEnabled)
-                Toggle("原生環境（月球／旋鈕）", isOn: $viewModel.aiSettings.useSystemEnvironment)
+            // Adaptive toggle row: only shows toggles relevant to the active screen mode
+            HStack(spacing: 18) {
+                Toggle("AI 2D → 3D", isOn: $viewModel.aiSettings.isAIEnabled.animation(.easeInOut(duration: 0.2)))
+                if viewModel.viewingMode == .aiStereo3D {
+                    Toggle("原生環境（月球／旋鈕）", isOn: $viewModel.aiSettings.useSystemEnvironment)
+                }
                 Toggle("暗房調光", isOn: $viewModel.aiSettings.dimSurroundings)
+            }
+            .toggleStyle(.switch)
+
+            // Adaptive AI 3D sliders: automatically hidden when in pure 2D mode
+            if viewModel.aiSettings.isAIEnabled {
+                Divider()
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("3D 景深強度：\(Int(viewModel.aiSettings.depthStrength * 100))%")
+                            .font(.caption)
+                        Slider(value: $viewModel.aiSettings.depthStrength, in: 0...1)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("焦點平面：\(Int(viewModel.aiSettings.convergence * 100))%")
+                            .font(.caption)
+                        Slider(value: $viewModel.aiSettings.convergence, in: 0...1)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
+                            .font(.caption)
+                        Slider(value: $viewModel.aiSettings.temporalSmoothing, in: 0.1...0.9)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             Divider()
 
-            HStack(spacing: 20) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("3D 立體景深強度：\(Int(viewModel.aiSettings.depthStrength * 100))%")
-                        .font(.caption)
-                    Slider(value: $viewModel.aiSettings.depthStrength, in: 0...1)
-                        .disabled(!viewModel.aiSettings.isAIEnabled)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("焦點平面（出屏／入屏）：\(Int(viewModel.aiSettings.convergence * 100))%")
-                        .font(.caption)
-                    Slider(value: $viewModel.aiSettings.convergence, in: 0...1)
-                        .disabled(!viewModel.aiSettings.isAIEnabled)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
-                        .font(.caption)
-                    Slider(value: $viewModel.aiSettings.temporalSmoothing, in: 0.1...0.9)
-                        .disabled(!viewModel.aiSettings.isAIEnabled)
+            // Quick screen size bar (works alongside native corner drag & two-hand pinch-to-zoom)
+            HStack(spacing: 10) {
+                Label("銀幕大小（也可用雙手捏合或拉動角落）", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                ForEach(
+                    [("小", Float(960), Float(0.75)),
+                     ("中", Float(1440), Float(1.05)),
+                     ("大", Float(1920), Float(1.40)),
+                     ("巨幕", Float(2560), Float(1.80))],
+                    id: \.0
+                ) { label, winWidth, curveScale in
+                    Button(label) {
+                        if viewModel.viewingMode == .aiStereo3D && viewModel.aiSettings.useSystemEnvironment {
+                            viewModel.requestedWindowScalePreset = winWidth
+                        } else {
+                            viewModel.aiSettings.screenScale = curveScale
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
-
-            Label("提示：可直接用手指拖曳銀幕移動位置（含天花板），並拉動角落或雙手捏合縮放畫面大小。", systemImage: "hand.pinch")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(16)
         .frame(maxWidth: .infinity)
