@@ -17,6 +17,7 @@ final class PerformanceMonitor {
     var videoFPS: Double = 0.0
     var videoWidth: Int = 0
     var videoHeight: Int = 0
+    var engineStateLabel: String = "待機"
 
     private let metalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
     private var timer: Timer?
@@ -59,6 +60,7 @@ final class PerformanceMonitor {
         cacheDurationSec = mpvMetrics.cacheDurationSec
         videoWidth = mpvMetrics.width
         videoHeight = mpvMetrics.height
+        engineStateLabel = mpvMetrics.stateLabel
 
         // 2. Real video render FPS from frame serial delta
         let curSerial = mpvMetrics.frameSerial

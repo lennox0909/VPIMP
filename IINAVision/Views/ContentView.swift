@@ -510,10 +510,14 @@ private struct DebugTelemetryStrip: View {
                 value: String(format: "%.0f MB", monitor.memoryMB)
             )
             if monitor.videoWidth > 0, monitor.videoHeight > 0 {
-                Text("\(monitor.videoWidth)×\(monitor.videoHeight) · \(colorTag)")
+                Text("\(monitor.engineStateLabel) · \(monitor.videoWidth)×\(monitor.videoHeight) · \(colorTag)")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(monitor.engineStateLabel == "緩衝中" ? .orange : .secondary)
                     .lineLimit(1)
+            } else {
+                Text(monitor.engineStateLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }

@@ -99,19 +99,42 @@ public class Connection {
     let content = transportPacket.encoded()
 
     return try await withCheckedThrowingContinuation { (continuation) in
+      let resumeLock = NSLock()
+      var didResume = false
+      let timeoutTimer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+
+      func finish(_ result: Result<Data, Error>) {
+        resumeLock.lock()
+        guard !didResume else {
+          resumeLock.unlock()
+          return
+        }
+        didResume = true
+        resumeLock.unlock()
+        timeoutTimer.cancel()
+        switch result {
+        case .success(let data):
+          continuation.resume(returning: data)
+        case .failure(let error):
+          continuation.resume(throwing: error)
+        }
+      }
+
+      timeoutTimer.schedule(deadline: .now() + .seconds(6))
+      timeoutTimer.setEventHandler { [weak self] in
+        self?.connection.cancel()
+        finish(.failure(ConnectionError.disconnected))
+      }
+      timeoutTimer.resume()
+
       connection.send(content: content, completion: .contentProcessed() { (error) in
         if let error {
-          continuation.resume(throwing: error)
+          finish(.failure(error))
           return
         }
 
         self.receive() { (result) in
-          switch result {
-          case .success(let data):
-            continuation.resume(returning: data)
-          case .failure(let error):
-            continuation.resume(throwing: error)
-          }
+          finish(result)
         }
       })
     }
@@ -141,7 +164,7 @@ public class Connection {
 
       let transportPacket = DirectTCPPacket(response: content)
       let length = Int(transportPacket.protocolLength)
-      guard length >= 64 else {
+      guard length >= 64, length <= 16_777_216 else {
         completion(.failure(ConnectionError.disconnected))
         return
       }
