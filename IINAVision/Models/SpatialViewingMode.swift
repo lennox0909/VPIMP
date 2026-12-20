@@ -45,6 +45,8 @@ struct AIDepthSettings: Equatable, Codable {
     var screenPitchDegrees: Float = 0.0   // -30 ... +90 deg (+85~90 = ceiling lying-down mode)
     var screenYawDegrees: Float = 0.0     // -180 ... +180 deg (horizontal facing angle)
     var screenVerticalOffset: Float = 0.0 // -1.0 ... +1.5 meters
+    var subtitleOffsetX: Float = 0.0      // -0.45 ... +0.45 (normalized screen width)
+    var subtitleOffsetY: Float = -0.36    // -0.48 ... +0.45 (normalized screen height)
     var useSystemEnvironment: Bool = true // true = WindowGroup (keeps native Moon/Mt. Hood + Digital Crown!)
     var dimSurroundings: Bool = true
 
@@ -61,6 +63,8 @@ struct AIDepthSettings: Equatable, Codable {
         screenPitchDegrees = try c.decodeIfPresent(Float.self, forKey: .screenPitchDegrees) ?? 0.0
         screenYawDegrees = try c.decodeIfPresent(Float.self, forKey: .screenYawDegrees) ?? 0.0
         screenVerticalOffset = try c.decodeIfPresent(Float.self, forKey: .screenVerticalOffset) ?? 0.0
+        subtitleOffsetX = try c.decodeIfPresent(Float.self, forKey: .subtitleOffsetX) ?? 0.0
+        subtitleOffsetY = try c.decodeIfPresent(Float.self, forKey: .subtitleOffsetY) ?? -0.36
         useSystemEnvironment = try c.decodeIfPresent(Bool.self, forKey: .useSystemEnvironment) ?? true
         dimSurroundings = try c.decodeIfPresent(Bool.self, forKey: .dimSurroundings) ?? true
     }

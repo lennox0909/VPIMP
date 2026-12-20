@@ -90,9 +90,9 @@ struct StereoScreenWindowView: View {
                     self.screenEntity = entity
                     self.lastProxySize = proxy.size
 
-                    // Dedicated 3D foreground subtitle plane floating in front (+Z) of the 3D video
+                    // Dedicated 3D foreground subtitle plane floating in front (+Z) of the video screen
                     if let subAtt = attachments.entity(for: "floating3DSubtitle") {
-                        Self.positionSubtitle(subAtt, screenFit: fit)
+                        Self.positionSubtitle(subAtt, screenFit: fit, settings: viewModel.aiSettings)
                         content.add(subAtt)
                         self.subtitleEntity = subAtt
                     }
@@ -135,12 +135,15 @@ struct StereoScreenWindowView: View {
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
                     entity.scale = SIMD3<Float>(fit.width, fit.height, fit.width)
                     if let subAtt = subtitleEntity {
-                        Self.positionSubtitle(subAtt, screenFit: fit)
+                        Self.positionSubtitle(subAtt, screenFit: fit, settings: viewModel.aiSettings)
                     }
                 } attachments: {
                     Attachment(id: "floating3DSubtitle") {
                         Floating3DSubtitleView(
-                            text: viewModel.shouldUseFloating3DSubtitle ? viewModel.floatingSubtitleText : ""
+                            text: viewModel.shouldUseFloating3DSubtitle ? viewModel.floatingSubtitleText : "",
+                            offsetX: $viewModel.aiSettings.subtitleOffsetX,
+                            offsetY: $viewModel.aiSettings.subtitleOffsetY,
+                            onDragEnded: { viewModel.persistCurrentState() }
                         )
                     }
                 }
@@ -154,6 +157,12 @@ struct StereoScreenWindowView: View {
                     }
                 }
                 .onChange(of: viewModel.viewingMode) { _, _ in
+                    lastProxySize = proxy.size
+                }
+                .onChange(of: viewModel.aiSettings.subtitleOffsetX) { _, _ in
+                    lastProxySize = proxy.size
+                }
+                .onChange(of: viewModel.aiSettings.subtitleOffsetY) { _, _ in
                     lastProxySize = proxy.size
                 }
             }
@@ -207,11 +216,17 @@ struct StereoScreenWindowView: View {
     /// Video plane is inset inside the window so native move bar & corner resize handles are never covered.
     private static let chromeInsetFactor: Float = 0.90
 
-    /// Positions the 3D subtitle plane cleanly in FRONT (+Z) of the 3D screen so it always floats
-    /// in front of foreground 3D objects without warping or depth conflict.
-    private static func positionSubtitle(_ sub: Entity, screenFit: (width: Float, height: Float)) {
-        // +0.045m forward toward the viewer ensures subtitles sit in front of all 3D stereo pop-out
-        sub.position = SIMD3<Float>(0, -screenFit.height * 0.36, 0.045)
+    /// Positions the 3D subtitle plane cleanly in FRONT (+Z = +0.06m) of the video screen so it always
+    /// floats in front of all 3D foreground objects, respecting the user's hand-dragged offset.
+    private static func positionSubtitle(
+        _ sub: Entity,
+        screenFit: (width: Float, height: Float),
+        settings: AIDepthSettings
+    ) {
+        let posX = settings.subtitleOffsetX * screenFit.width
+        let posY = settings.subtitleOffsetY * screenFit.height
+        // +0.06m forward toward the viewer ensures subtitles sit cleanly in front of all 3D stereo pop-out
+        sub.position = SIMD3<Float>(posX, posY, 0.06)
         let scale = max(0.35, min(2.0, screenFit.width / 1.15))
         sub.scale = SIMD3<Float>(repeating: scale)
     }
@@ -283,8 +298,16 @@ struct StereoScreenWindowView: View {
 }
 
 /// Crisp floating 3D foreground subtitle view positioned in front (+Z) of the stereo screen.
+/// Supports direct gaze + finger pinch-and-drag to reposition anywhere on screen, and double-tap to reset.
 private struct Floating3DSubtitleView: View {
     let text: String
+    @Binding var offsetX: Float
+    @Binding var offsetY: Float
+    let onDragEnded: () -> Void
+
+    @State private var dragStartX: Float?
+    @State private var dragStartY: Float?
+    @State private var isDragging = false
 
     var body: some View {
         Group {
@@ -293,15 +316,51 @@ private struct Floating3DSubtitleView: View {
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
-                    .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 10)
+                    .background(
+                        (isDragging ? Color.blue.opacity(0.45) : Color.black.opacity(0.62)),
+                        in: RoundedRectangle(cornerRadius: 14)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14)
+                            .stroke(isDragging ? Color.white.opacity(0.8) : Color.clear, lineWidth: 1.5)
+                    )
                     .shadow(color: .black.opacity(0.9), radius: 5, y: 2)
+                    .hoverEffect(.highlight)
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                if dragStartX == nil {
+                                    dragStartX = offsetX
+                                    dragStartY = offsetY
+                                    isDragging = true
+                                }
+                                let baseX = dragStartX ?? offsetX
+                                let baseY = dragStartY ?? offsetY
+                                // Convert SwiftUI points into normalized screen coordinates
+                                let dx = Float(value.translation.width) / 960.0
+                                let dy = Float(-value.translation.height) / 540.0
+                                offsetX = max(-0.45, min(0.45, baseX + dx))
+                                offsetY = max(-0.48, min(0.45, baseY + dy))
+                            }
+                            .onEnded { _ in
+                                dragStartX = nil
+                                dragStartY = nil
+                                isDragging = false
+                                onDragEnded()
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        offsetX = 0.0
+                        offsetY = -0.36
+                        onDragEnded()
+                    }
             } else {
                 Color.clear.frame(width: 1, height: 1)
             }
         }
-        .frame(width: 960, height: 180)
-        .allowsHitTesting(false)
+        .frame(width: 960, height: 200)
+        .allowsHitTesting(!text.isEmpty)
     }
 }

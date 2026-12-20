@@ -23,9 +23,10 @@ final class SpatialPlayerViewModel {
         return c.contains("pgs") || c.contains("dvd") || c.contains("dvb") || c.contains("xsub")
     }
 
-    /// True when subtitles should be rendered on the dedicated 3D foreground layer floating in front of the screen.
+    /// Always render text subtitles on the dedicated foreground layer in front of the video screen
+    /// (both 2D & 3D) so subtitles float in front and can be freely repositioned with hand drag.
     var shouldUseFloating3DSubtitle: Bool {
-        aiSettings.isAIEnabled && selectedSubtitleTrackId > 0 && !activeSubtitleIsBitmap
+        selectedSubtitleTrackId > 0 && !activeSubtitleIsBitmap
     }
 
     var currentURL: URL?
