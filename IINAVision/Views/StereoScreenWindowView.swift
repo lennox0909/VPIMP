@@ -309,7 +309,33 @@ private struct Floating3DSubtitleView: View {
     @State private var dragStartY: Float?
     @State private var isDragging = false
 
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                if dragStartX == nil {
+                    dragStartX = offsetX
+                    dragStartY = offsetY
+                    isDragging = true
+                }
+                let baseX = dragStartX ?? offsetX
+                let baseY = dragStartY ?? offsetY
+                let dx = Float(value.translation.width) / 960.0
+                let dy = Float(-value.translation.height) / 540.0
+                offsetX = max(-0.45, min(0.45, baseX + dx))
+                offsetY = max(-0.48, min(0.45, baseY + dy))
+            }
+            .onEnded { _ in
+                dragStartX = nil
+                dragStartY = nil
+                isDragging = false
+                onDragEnded()
+            }
+    }
+
     var body: some View {
+        let bgColor: Color = isDragging ? Color.blue.opacity(0.45) : Color.black.opacity(0.62)
+        let borderColor: Color = isDragging ? Color.white.opacity(0.8) : Color.clear
+
         Group {
             if !text.isEmpty {
                 Text(text)
@@ -318,39 +344,14 @@ private struct Floating3DSubtitleView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 22)
                     .padding(.vertical, 10)
-                    .background(
-                        (isDragging ? Color.blue.opacity(0.45) : Color.black.opacity(0.62)),
-                        in: RoundedRectangle(cornerRadius: 14)
-                    )
+                    .background(bgColor, in: RoundedRectangle(cornerRadius: 14))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14)
-                            .stroke(isDragging ? Color.white.opacity(0.8) : Color.clear, lineWidth: 1.5)
+                            .stroke(borderColor, lineWidth: 1.5)
                     )
                     .shadow(color: .black.opacity(0.9), radius: 5, y: 2)
                     .hoverEffect(.highlight)
-                    .gesture(
-                        DragGesture(minimumDistance: 2)
-                            .onChanged { value in
-                                if dragStartX == nil {
-                                    dragStartX = offsetX
-                                    dragStartY = offsetY
-                                    isDragging = true
-                                }
-                                let baseX = dragStartX ?? offsetX
-                                let baseY = dragStartY ?? offsetY
-                                // Convert SwiftUI points into normalized screen coordinates
-                                let dx = Float(value.translation.width) / 960.0
-                                let dy = Float(-value.translation.height) / 540.0
-                                offsetX = max(-0.45, min(0.45, baseX + dx))
-                                offsetY = max(-0.48, min(0.45, baseY + dy))
-                            }
-                            .onEnded { _ in
-                                dragStartX = nil
-                                dragStartY = nil
-                                isDragging = false
-                                onDragEnded()
-                            }
-                    )
+                    .gesture(dragGesture)
                     .onTapGesture(count: 2) {
                         offsetX = 0.0
                         offsetY = -0.36
