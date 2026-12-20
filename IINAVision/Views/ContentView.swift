@@ -17,6 +17,7 @@ struct ContentView: View {
 
     @State private var selectedTab: VisionMainTab = .player
     @State private var showFileImporter = false
+    @State private var showSubtitleImporter = false
     @State private var showURLSheet = false
     @State private var urlInputText = ""
 
@@ -46,6 +47,9 @@ struct ContentView: View {
         }
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
             syncDisplaySurface()
+        }
+        .onChange(of: viewModel.aiSettings.isAIEnabled) { _, _ in
+            viewModel.syncSubtitleRenderMode()
         }
         .onChange(of: viewModel.aiSettings) { _, _ in
             viewModel.persistCurrentState()
@@ -80,6 +84,15 @@ struct ContentView: View {
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
                 viewModel.loadLocalFile(url: url, isSecurityScoped: true)
+            }
+        }
+        .fileImporter(
+            isPresented: $showSubtitleImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.loadExternalSubtitleFile(url: url)
             }
         }
         .sheet(isPresented: $showURLSheet) {
@@ -319,32 +332,36 @@ struct ContentView: View {
                     }
                 }
 
-                if !viewModel.subtitleTracks.isEmpty {
-                    Menu {
-                        Button {
-                            viewModel.selectSubtitleTrack(0)
-                        } label: {
-                            if viewModel.selectedSubtitleTrackId == 0 {
-                                Label("關閉字幕", systemImage: "checkmark")
-                            } else {
-                                Text("關閉字幕")
-                            }
-                        }
-                        ForEach(viewModel.subtitleTracks) { track in
-                            Button {
-                                viewModel.selectSubtitleTrack(track.id)
-                            } label: {
-                                if track.id == viewModel.selectedSubtitleTrackId {
-                                    Label(track.displayName, systemImage: "checkmark")
-                                } else {
-                                    Text(track.displayName)
-                                }
-                            }
-                        }
+                Menu {
+                    Button {
+                        showSubtitleImporter = true
                     } label: {
-                        Label("字幕", systemImage: "captions.bubble")
-                            .font(.subheadline)
+                        Label("載入外掛字幕檔...", systemImage: "doc.badge.plus")
                     }
+                    Divider()
+                    Button {
+                        viewModel.selectSubtitleTrack(0)
+                    } label: {
+                        if viewModel.selectedSubtitleTrackId == 0 {
+                            Label("關閉字幕", systemImage: "checkmark")
+                        } else {
+                            Text("關閉字幕")
+                        }
+                    }
+                    ForEach(viewModel.subtitleTracks) { track in
+                        Button {
+                            viewModel.selectSubtitleTrack(track.id)
+                        } label: {
+                            if track.id == viewModel.selectedSubtitleTrackId {
+                                Label(track.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(track.displayName)
+                            }
+                        }
+                    }
+                } label: {
+                    Label("字幕", systemImage: "captions.bubble")
+                        .font(.subheadline)
                 }
 
                 Menu {

@@ -57,14 +57,53 @@ enum WebDavService {
                 userInfo: [NSLocalizedDescriptionKey: "WebDAV 連線失敗 (HTTP \(http.statusCode))"]
             )
         }
-        let parser = WebDavXMLParser(requestedPath: url.path, currentRelPath: remotePath)
+        let parser = WebDavXMLParser(requestedPath: url.path, currentRelPath: remotePath, includeSubtitlesOnly: false)
         return parser.parse(data: data)
+    }
+
+    static func listSubtitleFiles(server: NetworkServer, parentPath: String) async throws -> [RemoteFileItem] {
+        guard let url = buildURL(server: server, remotePath: parentPath, trailingSlash: true) else {
+            throw URLError(.badURL)
+        }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.httpMethod = "PROPFIND"
+        req.setValue("1", forHTTPHeaderField: "Depth")
+        req.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        for (k, v) in authHeaders(for: server) {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        req.httpBody = Data("""
+        <?xml version="1.0" encoding="utf-8" ?>
+        <D:propfind xmlns:D="DAV:">
+            <D:prop>
+                <D:displayname/>
+                <D:resourcetype/>
+                <D:getcontentlength/>
+            </D:prop>
+        </D:propfind>
+        """.utf8)
+        let (data, _) = try await URLSession.shared.data(for: req)
+        let parser = WebDavXMLParser(requestedPath: url.path, currentRelPath: parentPath, includeSubtitlesOnly: true)
+        return parser.parse(data: data)
+    }
+
+    static func downloadSmallFile(server: NetworkServer, remotePath: String) async throws -> Data {
+        guard let url = buildURL(server: server, remotePath: remotePath, trailingSlash: false) else {
+            throw URLError(.badURL)
+        }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        for (k, v) in authHeaders(for: server) {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        let (data, _) = try await URLSession.shared.data(for: req)
+        return data
     }
 }
 
 private final class WebDavXMLParser: NSObject, XMLParserDelegate {
     private let requestedPath: String
     private let currentRelPath: String
+    private let includeSubtitlesOnly: Bool
 
     private var entries: [RemoteFileItem] = []
     private var inResponse = false
@@ -74,9 +113,10 @@ private final class WebDavXMLParser: NSObject, XMLParserDelegate {
     private var contentLength: Int64 = 0
     private var textBuffer = ""
 
-    init(requestedPath: String, currentRelPath: String) {
+    init(requestedPath: String, currentRelPath: String, includeSubtitlesOnly: Bool = false) {
         self.requestedPath = requestedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.currentRelPath = currentRelPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.includeSubtitlesOnly = includeSubtitlesOnly
     }
 
     func parse(data: Data) -> [RemoteFileItem] {
@@ -123,7 +163,11 @@ private final class WebDavXMLParser: NSObject, XMLParserDelegate {
             let rawName = rawPath.components(separatedBy: "/").last ?? ""
             let decodedName = rawName.removingPercentEncoding ?? rawName
             guard !decodedName.isEmpty, !decodedName.hasPrefix(".") else { return }
-            guard isCollection || VideoFileFilter.isVideoFile(decodedName) else { return }
+            if includeSubtitlesOnly {
+                guard !isCollection && VideoFileFilter.isSubtitleFile(decodedName) else { return }
+            } else {
+                guard isCollection || VideoFileFilter.isVideoFile(decodedName) else { return }
+            }
 
             let childRel = currentRelPath.isEmpty ? decodedName : "\(currentRelPath)/\(decodedName)"
             entries.append(

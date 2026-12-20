@@ -12,6 +12,21 @@ final class SpatialPlayerViewModel {
 
     var usingHardware4KEngine: Bool = true
     var activeSubtitle: ActiveSubtitleOverlay?
+    var floatingSubtitleText: String = ""
+
+    var activeSubtitleIsBitmap: Bool {
+        guard selectedSubtitleTrackId > 0,
+              let track = subtitleTracks.first(where: { $0.id == selectedSubtitleTrackId }) else {
+            return false
+        }
+        let c = track.codec.lowercased()
+        return c.contains("pgs") || c.contains("dvd") || c.contains("dvb") || c.contains("xsub")
+    }
+
+    /// True when subtitles should be rendered on the dedicated 3D foreground layer floating in front of the screen.
+    var shouldUseFloating3DSubtitle: Bool {
+        aiSettings.isAIEnabled && selectedSubtitleTrackId > 0 && !activeSubtitleIsBitmap
+    }
 
     var currentURL: URL?
     var videoTitle: String = "尚未載入影片"
@@ -47,6 +62,9 @@ final class SpatialPlayerViewModel {
     private var activeDirectURLString: String?
     private var activeServerId: String?
     private var activeRemotePath: String?
+    private var activeNetworkServer: NetworkServer?
+    private var activeLocalVideoURL: URL?
+    private var subtitleAutoLoadTask: Task<Void, Never>?
 
     private var pendingAudioTrackId: Int?
     private var pendingSubtitleTrackId: Int?
@@ -170,12 +188,23 @@ final class SpatialPlayerViewModel {
                     self.subtitleTracks = subs
                     self.selectedAudioTrackId = aid
                     self.selectedSubtitleTrackId = sid
+                    self.syncSubtitleRenderMode()
+                }
+            },
+            onSubtitleTextUpdate: { [weak self] text in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if self.floatingSubtitleText != cleaned {
+                        self.floatingSubtitleText = cleaned
+                    }
                 }
             },
             onFileLoaded: { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self, !self.usingHardware4KEngine else { return }
                     self.mpvEngine.setRate(self.playbackRate)
+                    let hadSavedSub = self.pendingSubtitleTrackId != nil
                     if let pendingAid = self.pendingAudioTrackId {
                         self.mpvEngine.selectAudioTrack(pendingAid)
                         self.pendingAudioTrackId = nil
@@ -184,6 +213,8 @@ final class SpatialPlayerViewModel {
                         self.mpvEngine.selectSubtitleTrack(pendingSid)
                         self.pendingSubtitleTrackId = nil
                     }
+                    self.syncSubtitleRenderMode()
+                    self.autoLoadMatchingSubtitles(autoSelectFirst: !hadSavedSub)
                     self.persistCurrentState()
                 }
             },
@@ -211,6 +242,8 @@ final class SpatialPlayerViewModel {
         activeDirectURLString = url.absoluteString
         activeServerId = nil
         activeRemotePath = nil
+        activeNetworkServer = nil
+        activeLocalVideoURL = url
 
         startPlayback(targetString: url.path, displayURL: url, title: url.lastPathComponent)
     }
@@ -225,6 +258,8 @@ final class SpatialPlayerViewModel {
         activeDirectURLString = url.absoluteString
         activeServerId = nil
         activeRemotePath = nil
+        activeNetworkServer = nil
+        activeLocalVideoURL = nil
 
         let title = url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent
         startPlayback(targetString: url.absoluteString, displayURL: url, title: title)
@@ -240,6 +275,8 @@ final class SpatialPlayerViewModel {
         activeDirectURLString = nil
         activeServerId = server.id
         activeRemotePath = remotePath
+        activeNetworkServer = server
+        activeLocalVideoURL = nil
 
         switch server.protocol {
         case .smb:
@@ -447,12 +484,76 @@ final class SpatialPlayerViewModel {
 
     func selectSubtitleTrack(_ id: Int) {
         selectedSubtitleTrackId = id
+        if id <= 0 {
+            floatingSubtitleText = ""
+        }
         if usingHardware4KEngine {
             hw4kEngine.selectSubtitleTrack(id)
         } else {
             mpvEngine.selectSubtitleTrack(id)
         }
+        syncSubtitleRenderMode()
         persistCurrentState()
+    }
+
+    /// Ensures text subtitles are NEVER burned into 2D pixels during 3D mode (instead rendered floating in front).
+    func syncSubtitleRenderMode() {
+        let hideBurnIn = shouldUseFloating3DSubtitle
+        mpvEngine.setBurnInSubtitlesVisible(!hideBurnIn)
+        if !hideBurnIn {
+            floatingSubtitleText = ""
+        }
+    }
+
+    /// Manually loads a user-selected external subtitle file (.srt / .ass / .ssa / .vtt / .sub).
+    func loadExternalSubtitleFile(url: URL) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { url.stopAccessingSecurityScopedResource() }
+        }
+        let cacheDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("vpimp_subs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let dest = cacheDir.appendingPathComponent(url.lastPathComponent)
+        try? FileManager.default.removeItem(at: dest)
+        if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+            mpvEngine.addExternalSubtitle(path: dest.path, select: true)
+            showBanner("已載入外掛字幕：\(url.lastPathComponent)")
+        } else {
+            mpvEngine.addExternalSubtitle(path: url.path, select: true)
+            showBanner("已載入外掛字幕：\(url.lastPathComponent)")
+        }
+    }
+
+    private func autoLoadMatchingSubtitles(autoSelectFirst: Bool) {
+        subtitleAutoLoadTask?.cancel()
+        let localURL = activeLocalVideoURL
+        let netServer = activeNetworkServer
+        let netPath = activeRemotePath
+        let fileName = videoTitle
+
+        subtitleAutoLoadTask = Task { [weak self] in
+            var matchedURLs: [URL] = []
+            if let localURL {
+                matchedURLs = SubtitleAutoLoader.findLocalSubtitles(for: localURL)
+            } else if let netServer, let netPath {
+                matchedURLs = await SubtitleAutoLoader.findAndDownloadNetworkSubtitles(
+                    server: netServer,
+                    remotePath: netPath,
+                    videoFileName: fileName
+                )
+            }
+            guard !Task.isCancelled, !matchedURLs.isEmpty else { return }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                for (index, subURL) in matchedURLs.enumerated() {
+                    let shouldSelect = autoSelectFirst && index == 0
+                    self.mpvEngine.addExternalSubtitle(path: subURL.path, select: shouldSelect)
+                }
+                self.syncSubtitleRenderMode()
+                self.showBanner("已自動載入 \(matchedURLs.count) 個同資料夾字幕檔")
+            }
+        }
     }
 
     func reloadCoreMLModel() {

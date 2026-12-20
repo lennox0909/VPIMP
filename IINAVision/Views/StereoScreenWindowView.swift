@@ -45,6 +45,7 @@ struct StereoScreenWindowView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
     @State private var screenEntity: ModelEntity?
+    @State private var subtitleEntity: ViewAttachmentEntity?
     @State private var pipeline = StereoFramePipeline()
     @State private var lastProxySize: Size3D = .zero
     @State private var builtMode: SpatialViewingMode = .aiStereo3D
@@ -65,7 +66,7 @@ struct StereoScreenWindowView: View {
             .frame(width: 1, height: 1)
 
             GeometryReader3D { proxy in
-                RealityView { content in
+                RealityView { content, attachments in
                     let initialMode = viewModel.viewingMode
                     let mesh = Self.buildUnitScreenMesh(mode: initialMode)
                     self.builtMode = initialMode
@@ -89,6 +90,13 @@ struct StereoScreenWindowView: View {
                     self.screenEntity = entity
                     self.lastProxySize = proxy.size
 
+                    // Dedicated 3D foreground subtitle plane floating in front (+Z) of the 3D video
+                    if let subAtt = attachments.entity(for: "floating3DSubtitle") {
+                        Self.positionSubtitle(subAtt, screenFit: fit)
+                        content.add(subAtt)
+                        self.subtitleEntity = subAtt
+                    }
+
                     let pipe = pipeline
                     pipe.synthesizer.onStereoTexturesCreated = { [weak entity, weak pipe] leftRes, rightRes in
                         guard let pipe else { return }
@@ -109,8 +117,9 @@ struct StereoScreenWindowView: View {
                     }
 
                     viewModel.isStereoWindowOpen = true
+                    viewModel.syncSubtitleRenderMode()
                     pipeline.start(viewModel: viewModel)
-                } update: { content in
+                } update: { content, _ in
                     _ = lastProxySize
                     let currentMode = viewModel.viewingMode
                     guard let entity = screenEntity else { return }
@@ -125,6 +134,15 @@ struct StereoScreenWindowView: View {
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
                     entity.scale = SIMD3<Float>(fit.width, fit.height, fit.width)
+                    if let subAtt = subtitleEntity {
+                        Self.positionSubtitle(subAtt, screenFit: fit)
+                    }
+                } attachments: {
+                    Attachment(id: "floating3DSubtitle") {
+                        Floating3DSubtitleView(
+                            text: viewModel.shouldUseFloating3DSubtitle ? viewModel.floatingSubtitleText : ""
+                        )
+                    }
                 }
                 .onChange(of: proxy.size) { _, newSize in
                     lastProxySize = newSize
@@ -189,6 +207,15 @@ struct StereoScreenWindowView: View {
     /// Video plane is inset inside the window so native move bar & corner resize handles are never covered.
     private static let chromeInsetFactor: Float = 0.90
 
+    /// Positions the 3D subtitle plane cleanly in FRONT (+Z) of the 3D screen so it always floats
+    /// in front of foreground 3D objects without warping or depth conflict.
+    private static func positionSubtitle(_ sub: Entity, screenFit: (width: Float, height: Float)) {
+        // +0.045m forward toward the viewer ensures subtitles sit in front of all 3D stereo pop-out
+        sub.position = SIMD3<Float>(0, -screenFit.height * 0.36, 0.045)
+        let scale = max(0.35, min(2.0, screenFit.width / 1.15))
+        sub.scale = SIMD3<Float>(repeating: scale)
+    }
+
     private static func fitSize(container: SIMD3<Float>, aspect: Float) -> (width: Float, height: Float) {
         let maxW = max(0.25, container.x * chromeInsetFactor)
         let maxH = max(0.15, container.y * chromeInsetFactor)
@@ -252,5 +279,29 @@ struct StereoScreenWindowView: View {
         descriptor.textureCoordinates = MeshBuffer(uvs)
         descriptor.primitives = .triangles(indices)
         return (try? MeshResource.generate(from: [descriptor])) ?? MeshResource.generatePlane(width: 1.0, height: 1.0)
+    }
+}
+
+/// Crisp floating 3D foreground subtitle view positioned in front (+Z) of the stereo screen.
+private struct Floating3DSubtitleView: View {
+    let text: String
+
+    var body: some View {
+        Group {
+            if !text.isEmpty {
+                Text(text)
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(color: .black.opacity(0.9), radius: 5, y: 2)
+            } else {
+                Color.clear.frame(width: 1, height: 1)
+            }
+        }
+        .frame(width: 960, height: 180)
+        .allowsHitTesting(false)
     }
 }

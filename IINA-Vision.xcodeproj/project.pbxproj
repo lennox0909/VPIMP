@@ -26,6 +26,7 @@
 		719F787B1957EA97816A905F /* StereoCinemaMaterial.reality in Resources */ = {isa = PBXBuildFile; fileRef = 7393EC9F8D024109AA75E9D4 /* StereoCinemaMaterial.reality */; };
 		7DFE550B68BA42F48BFD7606 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 233364C0F639D4128B1DE35B /* Metal.framework */; };
 		81EC0A3EE462E899429E84AC /* WatchHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E4631C218250CB70719C67 /* WatchHistoryView.swift */; };
+		82A635070C52E07B8EB51C3D /* SubtitleAutoLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E7E89EDE5921F6095362A79 /* SubtitleAutoLoader.swift */; };
 		8C07FAE3F8379A6822C37417 /* StereoScreenWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68D65CFE215DCD71E8C09EBC /* StereoScreenWindowView.swift */; };
 		95A7AB926C5CDB2BE0510E05 /* ImmersiveCinemaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */; };
 		99DD52B07223F17CC1417A5A /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5138656376F9BA2E3DE33740 /* SwiftUI.framework */; };
@@ -69,6 +70,7 @@
 		68D65CFE215DCD71E8C09EBC /* StereoScreenWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoScreenWindowView.swift; sourceTree = "<group>"; };
 		6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */ = {isa = PBXFileReference; lastKnownFileType = text; path = StereoCinemaMaterial.usda; sourceTree = "<group>"; };
 		6C9FF4B30ACFBE78F1DB5AF7 /* MpvPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MpvPlaybackEngine.swift; sourceTree = "<group>"; };
+		6E7E89EDE5921F6095362A79 /* SubtitleAutoLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleAutoLoader.swift; sourceTree = "<group>"; };
 		6ED936946C4105380313E412 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		7393EC9F8D024109AA75E9D4 /* StereoCinemaMaterial.reality */ = {isa = PBXFileReference; lastKnownFileType = file; path = StereoCinemaMaterial.reality; sourceTree = "<group>"; };
 		7556C51D578A29E9D8FB5725 /* LanServerDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanServerDiscovery.swift; sourceTree = "<group>"; };
@@ -217,6 +219,7 @@
 				6C9FF4B30ACFBE78F1DB5AF7 /* MpvPlaybackEngine.swift */,
 				F0223B210A3CCF4C902152DF /* Native4KHardwareEngine.swift */,
 				1043A18CAB489ACD3376A2A1 /* SpatialPlayerViewModel.swift */,
+				6E7E89EDE5921F6095362A79 /* SubtitleAutoLoader.swift */,
 			);
 			path = Player;
 			sourceTree = "<group>";
@@ -329,6 +332,7 @@
 				C26575D1AB72E4C13A4DEF68 /* SpatialViewingMode.swift in Sources */,
 				C10C9440A273C87143234E0D /* StereoDIBRSynthesizer.swift in Sources */,
 				8C07FAE3F8379A6822C37417 /* StereoScreenWindowView.swift in Sources */,
+				82A635070C52E07B8EB51C3D /* SubtitleAutoLoader.swift in Sources */,
 				35FAB14F958388ECA6D16453 /* WatchHistoryStore.swift in Sources */,
 				81EC0A3EE462E899429E84AC /* WatchHistoryView.swift in Sources */,
 				13674C0CB9C948B6CE5D02F1 /* WebDavService.swift in Sources */,

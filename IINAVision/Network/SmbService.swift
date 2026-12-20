@@ -87,4 +87,50 @@ enum SmbService {
         defer { Task { _ = try? await reader.close() } }
         return try await reader.read(offset: offset, length: UInt32(length))
     }
+
+    static func listSubtitleFiles(server: NetworkServer, parentPath: String) async throws -> [RemoteFileItem] {
+        let (shareName, innerPath) = resolveShareAndInnerPath(server: server, remotePath: parentPath)
+        guard !shareName.isEmpty else { return [] }
+        let client = SMBClient(host: server.host, port: server.port)
+        try await client.login(username: server.username, password: server.password)
+        defer { Task { _ = try? await client.logoff() } }
+        try await client.connectShare(shareName)
+
+        let files = try await client.listDirectory(path: innerPath)
+        let cleanPrefix = parentPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return files
+            .filter { !$0.isDirectory && !$0.name.hasPrefix(".") && VideoFileFilter.isSubtitleFile($0.name) }
+            .map { file in
+                let childPath = cleanPrefix.isEmpty ? file.name : "\(cleanPrefix)/\(file.name)"
+                return RemoteFileItem(name: file.name, path: childPath, isDirectory: false, sizeBytes: Int64(file.size))
+            }
+    }
+
+    static func downloadSmallFile(server: NetworkServer, remotePath: String, maxBytes: Int64 = 25 * 1024 * 1024) async throws -> Data {
+        let (shareName, innerPath) = resolveShareAndInnerPath(server: server, remotePath: remotePath)
+        guard !shareName.isEmpty else { throw URLError(.badURL) }
+        let client = SMBClient(host: server.host, port: server.port)
+        try await client.login(username: server.username, password: server.password)
+        defer { Task { _ = try? await client.logoff() } }
+        try await client.connectShare(shareName)
+
+        let info = try await client.fileInfo(path: innerPath)
+        let total = Int64(info.standardInformation.endOfFile)
+        guard total > 0, total <= maxBytes else { return Data() }
+
+        let reader = client.fileReader(path: innerPath)
+        defer { Task { _ = try? await reader.close() } }
+
+        var result = Data()
+        result.reserveCapacity(Int(total))
+        var offset: UInt64 = 0
+        while Int64(offset) < total {
+            let len = UInt32(min(512 * 1024, total - Int64(offset)))
+            let chunk = try await reader.read(offset: offset, length: len)
+            if chunk.isEmpty { break }
+            result.append(chunk)
+            offset += UInt64(chunk.count)
+        }
+        return result
+    }
 }

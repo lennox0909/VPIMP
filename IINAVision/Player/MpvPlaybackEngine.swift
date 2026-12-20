@@ -42,6 +42,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         var onPauseUpdate: (@Sendable (Bool) -> Void)?
         var onVideoSizeUpdate: (@Sendable (Int, Int) -> Void)?
         var onTracksUpdate: (@Sendable ([MediaTrackInfo], [MediaTrackInfo], Int, Int) -> Void)?
+        var onSubtitleTextUpdate: (@Sendable (String) -> Void)?
         var onFileLoaded: (@Sendable () -> Void)?
         var onError: (@Sendable (String) -> Void)?
     }
@@ -220,6 +221,25 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
+    func addExternalSubtitle(path: String, select: Bool = false) {
+        mpvQueue.async { [weak self] in
+            guard let self, let mpv = self.mpv else { return }
+            self.command(["sub-add", path, select ? "select" : "auto"])
+            self.refreshTrackList(handle: mpv)
+        }
+    }
+
+    /// Controls whether libmpv burns subtitles into the 2D video pixels.
+    /// In 3D mode, text subtitles are hidden from 2D burn-in (`false`) and rendered on a floating 3D
+    /// foreground plane closer to the viewer so they never warp or get occluded behind 3D objects.
+    func setBurnInSubtitlesVisible(_ visible: Bool) {
+        mpvQueue.async { [weak self] in
+            guard let self, let mpv = self.mpv else { return }
+            var flag: Int32 = visible ? 1 : 0
+            mpv_set_property(mpv, "sub-visibility", MPV_FORMAT_FLAG, &flag)
+        }
+    }
+
     func stop() {
         mpvQueue.async { [weak self] in
             guard let self else { return }
@@ -365,6 +385,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_observe_property(handle, 6, "aid", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 7, "sid", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 8, "video-params/aspect", MPV_FORMAT_DOUBLE)
+        mpv_observe_property(handle, 9, "sub-text", MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 10, "track-list/count", MPV_FORMAT_INT64)
 
         let wakeupCtx = Unmanaged.passUnretained(self).toOpaque()
         mpv_set_wakeup_callback(handle, { rawCtx in
@@ -466,8 +488,15 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                 }
             case "video-params/dw", "video-params/dh", "video-params/aspect":
                 refreshVideoDimensions(handle: handle)
-            case "aid", "sid":
+            case "aid", "sid", "track-list/count":
                 refreshTrackList(handle: handle)
+            case "sub-text":
+                if prop.format == MPV_FORMAT_STRING,
+                   let cStrPtr = prop.data?.assumingMemoryBound(to: UnsafeMutablePointer<CChar>?.self).pointee {
+                    cbs.onSubtitleTextUpdate?(String(cString: cStrPtr))
+                } else {
+                    cbs.onSubtitleTextUpdate?("")
+                }
             default:
                 break
             }

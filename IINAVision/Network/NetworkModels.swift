@@ -61,9 +61,18 @@ enum VideoFileFilter {
         "mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "m2ts", "mts", "flv", "wmv", "mpg", "mpeg", "3gp"
     ]
 
+    static let subtitleExtensions: Set<String> = [
+        "srt", "ass", "ssa", "vtt", "sub", "sup", "idx", "smi"
+    ]
+
     static func isVideoFile(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
         return videoExtensions.contains(ext)
+    }
+
+    static func isSubtitleFile(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return subtitleExtensions.contains(ext)
     }
 }
 
