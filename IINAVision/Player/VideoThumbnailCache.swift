@@ -94,6 +94,15 @@ final class VideoThumbnailCache: @unchecked Sendable {
     private let inflightLock = OSAllocatedUnfairLock(initialState: [String: Task<UIImage?, Never>]())
     private let failedLock = OSAllocatedUnfairLock(initialState: Set<String>())
     private let preloadLock = OSAllocatedUnfairLock(initialState: Task<Void, Never>?.none)
+    private let pauseUntilLock = OSAllocatedUnfairLock(initialState: Date.distantPast)
+
+    /// Temporarily yields NAS & CPU bandwidth to active video loading / seeking for `seconds`.
+    func yieldForPlayback(seconds: TimeInterval = 3.5) {
+        let target = Date().addingTimeInterval(seconds)
+        pauseUntilLock.withLock { current in
+            if target > current { current = target }
+        }
+    }
 
     private init() {
         memoryCache.countLimit = 400
@@ -143,6 +152,13 @@ final class VideoThumbnailCache: @unchecked Sendable {
         let newTask = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             for item in videoItems {
+                if Task.isCancelled { break }
+                // Wait while active video load or seek has priority
+                while true {
+                    let waitSec = self.pauseUntilLock.withLock { $0.timeIntervalSinceNow }
+                    if waitSec <= 0 || Task.isCancelled { break }
+                    try? await Task.sleep(nanoseconds: UInt64(min(waitSec, 0.5) * 1_000_000_000))
+                }
                 if Task.isCancelled { break }
                 let key = Self.mediaKey(serverId: server.id, remotePath: item.path)
                 if self.cachedImage(for: key) != nil { continue }

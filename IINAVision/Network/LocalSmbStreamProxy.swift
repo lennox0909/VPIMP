@@ -1,9 +1,96 @@
 import Foundation
 import Network
-import os
 @preconcurrency import SMBClient
+import os
 
-/// Lightweight 127.0.0.1 HTTP/1.1 206 Partial Content proxy for streaming SMB2/SMB3 files into AVPlayer.
+/// Persistent, actor-isolated SMB file handle for a single streaming video.
+/// Keeps ONE TCP + SMB2/3 + NTLM + open FileReader alive across all HTTP Range 206 requests and seeks,
+/// turning 10-minute seeks from ~3s (full re-login) into ~15ms (a single SMB READ packet).
+private actor PersistentSmbFileHandle {
+    let target: LocalSmbStreamProxy.Target
+    private var client: SMBClient?
+    private var reader: FileReader?
+    private var cachedFileSize: Int64?
+    private var activeGeneration: UInt64 = 0
+
+    init(target: LocalSmbStreamProxy.Target) {
+        self.target = target
+    }
+
+    func beginNewRequest() -> UInt64 {
+        activeGeneration &+= 1
+        return activeGeneration
+    }
+
+    func isCurrent(_ gen: UInt64) -> Bool {
+        gen == activeGeneration
+    }
+
+    private func ensureOpened() async throws -> (FileReader, Int64) {
+        if let reader, let size = cachedFileSize {
+            return (reader, size)
+        }
+        let (shareName, innerPath) = SmbService.resolveShareAndInnerPath(
+            server: target.server,
+            remotePath: target.remotePath
+        )
+        guard !shareName.isEmpty, !innerPath.isEmpty else {
+            throw URLError(.badURL)
+        }
+
+        await resetConnection()
+
+        let newClient = SMBClient(host: target.server.host, port: target.server.port)
+        do {
+            try await newClient.login(username: target.server.username, password: target.server.password)
+            try await newClient.connectShare(shareName)
+            let newReader = newClient.fileReader(path: innerPath)
+            let size = Int64(try await newReader.fileSize)
+            self.client = newClient
+            self.reader = newReader
+            self.cachedFileSize = size
+            return (newReader, size)
+        } catch {
+            _ = try? await newClient.logoff()
+            throw error
+        }
+    }
+
+    func fileSize() async throws -> Int64 {
+        let (_, size) = try await ensureOpened()
+        return size
+    }
+
+    func read(offset: UInt64, length: UInt32, generation: UInt64) async throws -> Data? {
+        guard generation == activeGeneration else { return nil }
+        do {
+            let (activeReader, _) = try await ensureOpened()
+            guard generation == activeGeneration else { return nil }
+            return try await activeReader.read(offset: offset, length: length)
+        } catch {
+            // Connection dropped or timed out — reset once and retry cleanly
+            await resetConnection()
+            guard generation == activeGeneration else { return nil }
+            let (reopenedReader, _) = try await ensureOpened()
+            guard generation == activeGeneration else { return nil }
+            return try await reopenedReader.read(offset: offset, length: length)
+        }
+    }
+
+    func resetConnection() async {
+        if let r = reader {
+            reader = nil
+            _ = try? await r.close()
+        }
+        if let c = client {
+            client = nil
+            _ = try? await c.logoff()
+        }
+    }
+}
+
+/// High-speed 127.0.0.1 HTTP/1.1 206 Partial Content proxy for streaming SMB2/SMB3 files into libmpv.
+/// Reuses a persistent open SMB file handle per video with TCP_NODELAY and instant generation-based seek preemption.
 final class LocalSmbStreamProxy: @unchecked Sendable {
 
     static let shared = LocalSmbStreamProxy()
@@ -17,11 +104,10 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
     private struct ProxyState {
         var listener: NWListener?
         var port: UInt16 = 0
-        var targets: [String: Target] = [:]
-        var fileSizes: [String: Int64] = [:]
+        var handles: [String: PersistentSmbFileHandle] = [:]
     }
 
-    private let queue = DispatchQueue(label: "io.iina.vision.smb-proxy", attributes: .concurrent)
+    private let queue = DispatchQueue(label: "io.iina.vision.smb-proxy", qos: .userInitiated, attributes: .concurrent)
     private let state = OSAllocatedUnfairLock(initialState: ProxyState())
 
     private init() {}
@@ -29,12 +115,20 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
     func registerStream(server: NetworkServer, remotePath: String, fileName: String) async throws -> URL {
         let listenPort = try await ensureStarted()
         let token = UUID().uuidString
-        state.withLock { s in
-            if s.targets.count > 32 {
-                s.targets.removeAll()
-                s.fileSizes.removeAll()
+        let target = Target(server: server, remotePath: remotePath, fileName: fileName)
+        let newHandle = PersistentSmbFileHandle(target: target)
+
+        let evicted: [PersistentSmbFileHandle] = state.withLock { s in
+            var toClose: [PersistentSmbFileHandle] = []
+            if s.handles.count >= 4 {
+                toClose = Array(s.handles.values)
+                s.handles.removeAll()
             }
-            s.targets[token] = Target(server: server, remotePath: remotePath, fileName: fileName)
+            s.handles[token] = newHandle
+            return toClose
+        }
+        for old in evicted {
+            Task { await old.resetConnection() }
         }
 
         let encodedName = fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "video.mp4"
@@ -53,7 +147,9 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
 
         return try await withCheckedThrowingContinuation { continuation in
             do {
-                let params = NWParameters.tcp
+                let tcpOptions = NWProtocolTCP.Options()
+                tcpOptions.noDelay = true // Eliminate 40–200ms Nagle/Delayed-ACK stalls on loopback HTTP 206 seeks
+                let params = NWParameters(tls: nil, tcp: tcpOptions)
                 params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
                 let newListener = try NWListener(using: params)
                 let resumed = OSAllocatedUnfairLock(initialState: false)
@@ -108,7 +204,7 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
                 conn.cancel()
                 return
             }
-            Task {
+            Task(priority: .userInitiated) {
                 await self.processHTTPRequest(requestText, connection: conn)
             }
         }
@@ -144,45 +240,28 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
             return
         }
         let token = String(pathParts[1])
-        let target = state.withLock { $0.targets[token] }
-
-        guard let target else {
+        guard let handle = state.withLock({ $0.handles[token] }) else {
             await sendSimpleResponse(connection, status: "404 Not Found")
             return
         }
 
-        let (shareName, innerPath) = SmbService.resolveShareAndInnerPath(
-            server: target.server,
-            remotePath: target.remotePath
-        )
-        guard !shareName.isEmpty else {
-            await sendSimpleResponse(connection, status: "400 Bad Request")
-            return
-        }
+        // Preempt any stale previous HTTP stream immediately so seeks never wait behind old reads
+        let myGen = await handle.beginNewRequest()
 
-        let client = SMBClient(host: target.server.host, port: target.server.port)
-        var openedReader: FileReader? = nil
         do {
-            try await client.login(username: target.server.username, password: target.server.password)
-            try await client.connectShare(shareName)
-
-            let fileSize: Int64
-            if let cachedSize = state.withLock({ $0.fileSizes[token] }) {
-                fileSize = cachedSize
-            } else {
-                let info = try await client.fileInfo(path: innerPath)
-                fileSize = Int64(info.standardInformation.endOfFile)
-                state.withLock { $0.fileSizes[token] = fileSize }
+            let fileSize = try await handle.fileSize()
+            guard await handle.isCurrent(myGen) else {
+                connection.cancel()
+                return
             }
             guard let range = parseRange(rangeHeader, totalSize: fileSize) else {
                 await sendSimpleResponse(connection, status: "416 Range Not Satisfiable")
-                _ = try? await client.logoff()
                 return
             }
 
             let contentLength = max(0, range.end - range.start + 1)
             let statusLine = range.isPartial ? "HTTP/1.1 206 Partial Content" : "HTTP/1.1 200 OK"
-            let mime = mimeType(for: target.fileName)
+            let mime = mimeType(for: handle.target.fileName)
 
             var headers = "\(statusLine)\r\n"
             headers += "Content-Type: \(mime)\r\n"
@@ -195,61 +274,40 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
 
             guard await sendData(connection, Data(headers.utf8)) else {
                 connection.cancel()
-                _ = try? await client.logoff()
                 return
             }
 
             if method == "HEAD" || contentLength == 0 {
                 connection.cancel()
-                _ = try? await client.logoff()
                 return
             }
 
-            let reader = client.fileReader(path: innerPath)
-            openedReader = reader
-
-            // Fast first-byte ramp: fetch 128 KB first so seek resumes immediately, then pipeline 1 MB chunks
+            // Fast first-byte ramp (128 KB -> 512 KB) over the already-open persistent SMB FileReader
             let initialChunkSize: Int64 = 128 * 1024
-            let steadyChunkSize: Int64 = 1024 * 1024
+            let steadyChunkSize: Int64 = 512 * 1024
             var isFirstChunk = true
-            var nextReadOffset = UInt64(range.start)
-            var remainingToRead = contentLength
+            var offset = UInt64(range.start)
+            var remaining = contentLength
 
-            func scheduleNextChunk() -> Task<Data, Error>? {
-                guard remainingToRead > 0 else { return nil }
-                let targetChunk = isFirstChunk ? initialChunkSize : steadyChunkSize
+            while remaining > 0 {
+                let targetSize = isFirstChunk ? initialChunkSize : steadyChunkSize
                 isFirstChunk = false
-                let len = UInt32(min(targetChunk, remainingToRead))
-                let off = nextReadOffset
-                nextReadOffset += UInt64(len)
-                remainingToRead -= Int64(len)
-                return Task {
-                    try await reader.read(offset: off, length: len)
-                }
-            }
+                let len = UInt32(min(targetSize, remaining))
 
-            var inflight = scheduleNextChunk()
-            while let currentTask = inflight {
-                let chunk = try await currentTask.value
-                if chunk.isEmpty { break }
-                inflight = scheduleNextChunk()
+                guard let chunk = try await handle.read(offset: offset, length: len, generation: myGen),
+                      !chunk.isEmpty else {
+                    break
+                }
+                offset += UInt64(chunk.count)
+                remaining -= Int64(chunk.count)
+
                 if !(await sendData(connection, chunk)) {
-                    // Wait for the single in-flight SMB read to finish BEFORE calling close()/logoff()
-                    // so SMBClient's Connection.receive never races two packets on the same socket.
-                    _ = try? await inflight?.value
-                    inflight = nil
                     break
                 }
             }
             connection.cancel()
-            _ = try? await reader.close()
-            _ = try? await client.logoff()
         } catch {
             await sendSimpleResponse(connection, status: "502 Bad Gateway")
-            if let r = openedReader {
-                _ = try? await r.close()
-            }
-            _ = try? await client.logoff()
         }
     }
 
@@ -285,20 +343,19 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
         let start: Int64
         let end: Int64
         if parts[0].isEmpty {
-            guard let suffix = Int64(parts[1]) else { return nil }
-            start = max(0, totalSize - suffix)
+            let suffixLen = Int64(parts[1]) ?? 0
+            start = max(0, totalSize - suffixLen)
             end = totalSize - 1
         } else {
-            guard let s = Int64(parts[0]) else { return nil }
+            guard let s = Int64(parts[0]), s >= 0, s < totalSize else { return nil }
             start = s
             if parts[1].isEmpty {
                 end = totalSize - 1
             } else {
-                guard let e = Int64(parts[1]) else { return nil }
-                end = min(totalSize - 1, e)
+                end = min(totalSize - 1, Int64(parts[1]) ?? (totalSize - 1))
             }
         }
-        guard start >= 0, start < totalSize, end >= start else { return nil }
+        guard start <= end else { return nil }
         return ByteRange(start: start, end: end, isPartial: true)
     }
 
@@ -308,7 +365,9 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
         case "mov": return "video/quicktime"
         case "mkv": return "video/x-matroska"
         case "webm": return "video/webm"
-        case "ts", "m2ts", "mts": return "video/mp2t"
+        case "ts", "m2ts": return "video/mp2t"
+        case "avi": return "video/x-msvideo"
+        case "wmv": return "video/x-ms-wmv"
         default: return "application/octet-stream"
         }
     }

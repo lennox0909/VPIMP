@@ -461,6 +461,7 @@ final class SpatialPlayerViewModel {
         displayURL: URL,
         title: String
     ) {
+        VideoThumbnailCache.shared.yieldForPlayback(seconds: 4.0)
         hw4kEngine.stop()
         mpvEngine.stop()
 
@@ -535,6 +536,7 @@ final class SpatialPlayerViewModel {
 
     func seek(to seconds: Double) {
         let clamped = max(0.0, min(durationSec > 0 ? durationSec : seconds, seconds))
+        VideoThumbnailCache.shared.yieldForPlayback(seconds: 2.5)
         if usingHardware4KEngine {
             hw4kEngine.seek(to: clamped)
         } else {
