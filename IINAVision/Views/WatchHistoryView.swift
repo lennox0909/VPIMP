@@ -81,10 +81,22 @@ struct WatchHistoryView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: item.sourceType == .network ? "server.rack" : "film")
-                            .font(.title3)
-                            .foregroundStyle(item.sourceType == .network ? .green : .blue)
-                            .frame(width: 28)
+                        if let thumb = VideoThumbnailCache.shared.cachedImage(for: item.mediaKey) {
+                            Image(uiImage: thumb)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 96, height: 54)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(.white.opacity(0.12), lineWidth: 0.75)
+                                )
+                        } else {
+                            Image(systemName: item.sourceType == .network ? "server.rack" : "film")
+                                .font(.title3)
+                                .foregroundStyle(item.sourceType == .network ? .green : .blue)
+                                .frame(width: 28)
+                        }
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title)

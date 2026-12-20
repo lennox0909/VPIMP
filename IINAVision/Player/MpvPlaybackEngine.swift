@@ -486,6 +486,28 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             mpv_set_option_string(mpv, "http-header-fields", joined)
         }
 
+        // Dedicated smoothness profile for WMV / ASF (VC-1 / WMV3 software-decoded streams)
+        let cleanPath = urlString.components(separatedBy: "?").first?.lowercased() ?? urlString.lowercased()
+        let isWMV = cleanPath.hasSuffix(".wmv") || cleanPath.hasSuffix(".asf")
+        if isWMV {
+            mpv_set_option_string(mpv, "hwdec", "no")
+            mpv_set_option_string(mpv, "vd-lavc-skiploopfilter", "all")
+            mpv_set_option_string(mpv, "vd-lavc-skipidct", "nonref")
+            mpv_set_option_string(mpv, "framedrop", "decoder+vo")
+            mpv_set_option_string(mpv, "demuxer-lavf-o", "fflags=+genpts+igndts")
+            mpv_set_option_string(mpv, "deinterlace", "no")
+        } else {
+            let isGpuLayer: Bool = {
+                if case .gpuMetalLayer = backendMode { return true }
+                return false
+            }()
+            mpv_set_option_string(mpv, "hwdec", isGpuLayer ? "videotoolbox" : "videotoolbox-copy")
+            mpv_set_option_string(mpv, "vd-lavc-skiploopfilter", "nonref")
+            mpv_set_option_string(mpv, "vd-lavc-skipidct", "default")
+            mpv_set_option_string(mpv, "framedrop", "vo")
+            mpv_set_option_string(mpv, "demuxer-lavf-o", "")
+        }
+
         if startSec >= 2.0 {
             mpv_set_option_string(mpv, "start", String(format: "%.2f", startSec))
         } else {

@@ -44,6 +44,7 @@
 		CABA6EE18A54E55A67D77E97 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3AAB9673EE421F23FC690A2F /* AVFoundation.framework */; };
 		DA8BB51CCE4A7C24EE26EDC1 /* LocalSmbStreamProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACC416608C743EDC3FFAAAE /* LocalSmbStreamProxy.swift */; };
 		DC900D70023EF728C7CF0A7B /* StereoCinemaMaterial.usda in Resources */ = {isa = PBXBuildFile; fileRef = 6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */; };
+		F3C24D4D0BB17001B6EBB4AC /* VideoThumbnailCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF2AF5310467976E1BC658EF /* VideoThumbnailCache.swift */; };
 		FB0FFE37C8C1A37E35D15C62 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EEB24051A521D4732A0D1492 /* Vision.framework */; };
 		FE7C41888942C1D501BBF6D2 /* AIDepthEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BCC14F18F1215000B5EA8EE /* AIDepthEstimator.swift */; };
 /* End PBXBuildFile section */
@@ -81,6 +82,7 @@
 		83E643168CA953CA9F6EC682 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		93358A6DA90838A787F13CAD /* StereoDIBRSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StereoDIBRSynthesizer.swift; sourceTree = "<group>"; };
 		9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveCinemaView.swift; sourceTree = "<group>"; };
+		BF2AF5310467976E1BC658EF /* VideoThumbnailCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoThumbnailCache.swift; sourceTree = "<group>"; };
 		D3E4631C218250CB70719C67 /* WatchHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHistoryView.swift; sourceTree = "<group>"; };
 		D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = DepthAnythingV2SmallF16.mlpackage; sourceTree = "<group>"; };
 		E029FE1E5A3C67ED2192D1EA /* NotoSansTC-Medium.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "NotoSansTC-Medium.otf"; sourceTree = "<group>"; };
@@ -234,6 +236,7 @@
 				F0223B210A3CCF4C902152DF /* Native4KHardwareEngine.swift */,
 				1043A18CAB489ACD3376A2A1 /* SpatialPlayerViewModel.swift */,
 				6E7E89EDE5921F6095362A79 /* SubtitleAutoLoader.swift */,
+				BF2AF5310467976E1BC658EF /* VideoThumbnailCache.swift */,
 			);
 			path = Player;
 			sourceTree = "<group>";
@@ -349,6 +352,7 @@
 				C10C9440A273C87143234E0D /* StereoDIBRSynthesizer.swift in Sources */,
 				8C07FAE3F8379A6822C37417 /* StereoScreenWindowView.swift in Sources */,
 				82A635070C52E07B8EB51C3D /* SubtitleAutoLoader.swift in Sources */,
+				F3C24D4D0BB17001B6EBB4AC /* VideoThumbnailCache.swift in Sources */,
 				35FAB14F958388ECA6D16453 /* WatchHistoryStore.swift in Sources */,
 				81EC0A3EE462E899429E84AC /* WatchHistoryView.swift in Sources */,
 				13674C0CB9C948B6CE5D02F1 /* WebDavService.swift in Sources */,

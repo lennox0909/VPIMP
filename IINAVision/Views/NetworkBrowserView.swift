@@ -356,10 +356,18 @@ struct NetworkBrowserView: View {
                                 }
                             } label: {
                                 HStack(spacing: 12) {
-                                    Image(systemName: isDiskShare ? "externaldrive.fill" : (entry.isDirectory ? "folder.fill" : "film"))
-                                        .font(.title2)
-                                        .foregroundStyle(isDiskShare ? .cyan : (entry.isDirectory ? .yellow : .blue))
-                                        .frame(width: 34)
+                                    if entry.isDirectory {
+                                        Image(systemName: isDiskShare ? "externaldrive.fill" : "folder.fill")
+                                            .font(.title2)
+                                            .foregroundStyle(isDiskShare ? .cyan : .yellow)
+                                            .frame(width: 34)
+                                    } else {
+                                        RemoteVideoThumbnailView(
+                                            server: server,
+                                            remotePath: entry.path,
+                                            fileName: entry.name
+                                        )
+                                    }
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(entry.name)
                                             .font(.subheadline.weight(.medium))
@@ -377,7 +385,7 @@ struct NetworkBrowserView: View {
                                     }
                                     Spacer(minLength: entry.isDirectory ? 38 : 0)
                                 }
-                                .padding(14)
+                                .padding(entry.isDirectory ? 14 : 10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                             }
@@ -550,5 +558,56 @@ private struct ServerEditorSheet: View {
             }
         }
         .frame(width: 520, height: 560)
+    }
+}
+
+/// 16:9 cached static preview thumbnail for remote SMB / WebDAV video files.
+/// Immediately displays from RAM/disk cache if available, otherwise extracts a single keyframe in the background.
+private struct RemoteVideoThumbnailView: View {
+    let server: NetworkServer
+    let remotePath: String
+    let fileName: String
+
+    @State private var image: UIImage?
+
+    private var cacheKey: String {
+        VideoThumbnailCache.mediaKey(serverId: server.id, remotePath: remotePath)
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.black.opacity(0.35))
+
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "film")
+                    .font(.title3)
+                    .foregroundStyle(.blue.opacity(0.85))
+            }
+        }
+        .frame(width: 112, height: 63)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(.white.opacity(0.12), lineWidth: 0.75)
+        )
+        .task(id: cacheKey) {
+            if let cached = VideoThumbnailCache.shared.cachedImage(for: cacheKey) {
+                image = cached
+                return
+            }
+            let fetched = await VideoThumbnailCache.shared.thumbnail(
+                forNetworkServer: server,
+                remotePath: remotePath,
+                fileName: fileName
+            )
+            if !Task.isCancelled, let fetched {
+                image = fetched
+            }
+        }
     }
 }

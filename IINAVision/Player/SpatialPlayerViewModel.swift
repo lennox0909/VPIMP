@@ -108,6 +108,17 @@ final class SpatialPlayerViewModel {
                     if self.durationSec > 0, abs(sec - self.lastSavedSec) >= 5.0 {
                         self.lastSavedSec = sec
                         self.persistCurrentState()
+                        // Populate persistent thumbnail cache from the active video frame (zero extra network I/O)
+                        if sec >= 3.0,
+                           !self.activeMediaKey.isEmpty,
+                           VideoThumbnailCache.shared.cachedImage(for: self.activeMediaKey) == nil,
+                           let latest = self.activeLatestPixelBuffer() {
+                            let key = self.activeMediaKey
+                            let pb = latest.buffer
+                            DispatchQueue.global(qos: .utility).async {
+                                VideoThumbnailCache.shared.saveSnapshot(from: pb, mediaKey: key)
+                            }
+                        }
                     }
                 }
             },
@@ -168,6 +179,17 @@ final class SpatialPlayerViewModel {
                     if self.durationSec > 0, abs(sec - self.lastSavedSec) >= 5.0 {
                         self.lastSavedSec = sec
                         self.persistCurrentState()
+                        // Populate persistent thumbnail cache from the active video frame (zero extra network I/O)
+                        if sec >= 3.0,
+                           !self.activeMediaKey.isEmpty,
+                           VideoThumbnailCache.shared.cachedImage(for: self.activeMediaKey) == nil,
+                           let latest = self.activeLatestPixelBuffer() {
+                            let key = self.activeMediaKey
+                            let pb = latest.buffer
+                            DispatchQueue.global(qos: .utility).async {
+                                VideoThumbnailCache.shared.saveSnapshot(from: pb, mediaKey: key)
+                            }
+                        }
                     }
                 }
             },
