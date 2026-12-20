@@ -141,24 +141,9 @@ struct StereoScreenWindowView: View {
                 }
             }
 
-            // Native visionOS foreground 3D subtitle layer: floats +60pt in FRONT of the video plane
-            // and supports direct gaze + finger pinch-and-drag repositioning anywhere on screen.
-            if viewModel.shouldUseFloating3DSubtitle, !viewModel.floatingSubtitleText.isEmpty {
-                GeometryReader { geo in
-                    Floating3DSubtitleView(
-                        text: viewModel.floatingSubtitleText,
-                        containerSize: geo.size,
-                        offsetX: $viewModel.aiSettings.subtitleOffsetX,
-                        offsetY: $viewModel.aiSettings.subtitleOffsetY,
-                        onDragEnded: { viewModel.persistCurrentState() }
-                    )
-                    .position(
-                        x: geo.size.width * (0.5 + CGFloat(viewModel.aiSettings.subtitleOffsetX)),
-                        y: geo.size.height * (0.5 - CGFloat(viewModel.aiSettings.subtitleOffsetY))
-                    )
-                }
-                .offset(z: 60)
-            }
+            // Isolated foreground 3D subtitle layer: completely decoupled from StereoScreenWindowView.body
+            // so subtitle text changes & finger dragging NEVER re-evaluate RealityView or cause frame drops.
+            FloatingSubtitleOverlay(viewModel: viewModel)
         }
         .ignoresSafeArea()
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
@@ -275,50 +260,85 @@ struct StereoScreenWindowView: View {
     }
 }
 
-/// Crisp floating 3D foreground subtitle view positioned +60pt in front (+Z) of the stereo screen.
-/// Supports direct gaze + finger pinch-and-drag to reposition anywhere on screen, and double-tap to reset.
+/// Isolated subtitle overlay container so observing `floatingSubtitleText` never invalidates `RealityView`.
+/// Keeps the full-window GeometryReader flat at z=0 (zero full-screen 3D overdraw) and elevates ONLY
+/// the compact subtitle pill itself to z=+40pt without mounting/unmounting the layer between lines.
+private struct FloatingSubtitleOverlay: View {
+    let viewModel: SpatialPlayerViewModel
+
+    var body: some View {
+        let isVisible = viewModel.shouldUseFloating3DSubtitle && !viewModel.floatingSubtitleText.isEmpty
+        GeometryReader { geo in
+            Floating3DSubtitleView(
+                text: viewModel.floatingSubtitleText,
+                isVisible: isVisible,
+                containerSize: geo.size,
+                savedOffsetX: viewModel.aiSettings.subtitleOffsetX,
+                savedOffsetY: viewModel.aiSettings.subtitleOffsetY,
+                onCommitOffset: { newX, newY in
+                    viewModel.aiSettings.subtitleOffsetX = newX
+                    viewModel.aiSettings.subtitleOffsetY = newY
+                    viewModel.persistCurrentState()
+                }
+            )
+        }
+    }
+}
+
+/// Crisp floating 3D foreground subtitle pill positioned +40pt in front (+Z) of the stereo screen.
+/// Uses local `@State` during dragging so RealityView is never invalidated mid-gesture.
 private struct Floating3DSubtitleView: View {
     let text: String
+    let isVisible: Bool
     let containerSize: CGSize
-    @Binding var offsetX: Float
-    @Binding var offsetY: Float
-    let onDragEnded: () -> Void
+    let savedOffsetX: Float
+    let savedOffsetY: Float
+    let onCommitOffset: (Float, Float) -> Void
 
+    @State private var activeOffsetX: Float?
+    @State private var activeOffsetY: Float?
     @State private var dragStartX: Float?
     @State private var dragStartY: Float?
     @State private var isDragging = false
+
+    private var currentX: Float { activeOffsetX ?? savedOffsetX }
+    private var currentY: Float { activeOffsetY ?? savedOffsetY }
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { value in
                 if dragStartX == nil {
-                    dragStartX = offsetX
-                    dragStartY = offsetY
+                    dragStartX = currentX
+                    dragStartY = currentY
                     isDragging = true
                 }
-                let baseX = dragStartX ?? offsetX
-                let baseY = dragStartY ?? offsetY
+                let baseX = dragStartX ?? savedOffsetX
+                let baseY = dragStartY ?? savedOffsetY
                 let w = max(200.0, Float(containerSize.width))
                 let h = max(120.0, Float(containerSize.height))
                 let dx = Float(value.translation.width) / w
                 let dy = Float(-value.translation.height) / h
-                offsetX = max(-0.42, min(0.42, baseX + dx))
-                offsetY = max(-0.42, min(0.42, baseY + dy))
+                activeOffsetX = max(-0.42, min(0.42, baseX + dx))
+                activeOffsetY = max(-0.42, min(0.42, baseY + dy))
             }
             .onEnded { _ in
+                let finalX = activeOffsetX ?? savedOffsetX
+                let finalY = activeOffsetY ?? savedOffsetY
                 dragStartX = nil
                 dragStartY = nil
                 isDragging = false
-                onDragEnded()
+                activeOffsetX = nil
+                activeOffsetY = nil
+                onCommitOffset(finalX, finalY)
             }
     }
 
     var body: some View {
-        let bgColor: Color = isDragging ? Color.blue.opacity(0.50) : Color.black.opacity(0.65)
+        let bgColor: Color = isDragging ? Color.blue.opacity(0.55) : Color.black.opacity(0.68)
         let borderColor: Color = isDragging ? Color.white.opacity(0.85) : Color.clear
         let fontSize = max(18, min(42, containerSize.width * 0.028))
 
-        Text(text)
+        Text(text.isEmpty ? " " : text)
             .font(.system(size: fontSize, weight: .semibold))
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
@@ -329,14 +349,20 @@ private struct Floating3DSubtitleView: View {
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(borderColor, lineWidth: 1.5)
             )
-            .shadow(color: .black.opacity(0.9), radius: 5, y: 2)
             .frame(maxWidth: containerSize.width * 0.85)
             .hoverEffect(.highlight)
             .gesture(dragGesture)
             .onTapGesture(count: 2) {
-                offsetX = 0.0
-                offsetY = -0.36
-                onDragEnded()
+                activeOffsetX = nil
+                activeOffsetY = nil
+                onCommitOffset(0.0, -0.36)
             }
+            .opacity(isVisible ? 1 : 0)
+            .allowsHitTesting(isVisible)
+            .offset(z: 40)
+            .position(
+                x: containerSize.width * (0.5 + CGFloat(currentX)),
+                y: containerSize.height * (0.5 - CGFloat(currentY))
+            )
     }
 }

@@ -81,6 +81,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     private var desiredPaused: Bool = false
     private var desiredAudioTrackId: Int?
     private var desiredSubtitleTrackId: Int?
+    private var lastBurnInVisible: Bool?
 
     private let mpvQueue = DispatchQueue(label: "io.iina.vision.mpv.cmd", qos: .userInitiated)
     private let renderQueue = DispatchQueue(label: "io.iina.vision.mpv.render", qos: .userInteractive)
@@ -251,27 +252,30 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     /// Controls whether libmpv burns text subtitles into the 2D video pixels.
     /// IMPORTANT: We keep `sub-visibility = yes` so libmpv STILL decodes and emits `sub-text` events!
-    /// When `visible == false`, we make libmpv's burn-in completely transparent so our native 3D foreground
-    /// SwiftUI subtitle layer renders crisply in front (+Z) of the screen instead.
+    /// When `visible == false`, we move burn-in off-screen (`sub-pos = 150`) and make it transparent
+    /// so libmpv skips OSD pixel blending with zero CPU overhead while our native 3D foreground layer renders.
     func setBurnInSubtitlesVisible(_ visible: Bool) {
         mpvQueue.async { [weak self] in
             guard let self, let mpv = self.mpv else { return }
+            if self.lastBurnInVisible == visible { return }
+            self.lastBurnInVisible = visible
+
             var vis: Int32 = 1
             mpv_set_property(mpv, "sub-visibility", MPV_FORMAT_FLAG, &vis)
             if visible {
                 mpv_set_property_string(mpv, "sub-ass-override", "no")
+                mpv_set_property_string(mpv, "sub-pos", "100")
                 mpv_set_property_string(mpv, "sub-color", "#FFFFFFFF")
                 mpv_set_property_string(mpv, "sub-border-color", "#FF000000")
                 mpv_set_property_string(mpv, "sub-shadow-color", "#80000000")
                 mpv_set_property_string(mpv, "sub-back-color", "#00000000")
-                mpv_set_property_string(mpv, "sub-scale", "1.0")
             } else {
                 mpv_set_property_string(mpv, "sub-ass-override", "strip")
+                mpv_set_property_string(mpv, "sub-pos", "150")
                 mpv_set_property_string(mpv, "sub-color", "#00000000")
                 mpv_set_property_string(mpv, "sub-border-color", "#00000000")
                 mpv_set_property_string(mpv, "sub-shadow-color", "#00000000")
                 mpv_set_property_string(mpv, "sub-back-color", "#00000000")
-                mpv_set_property_string(mpv, "sub-scale", "0.001")
             }
         }
     }
@@ -334,6 +338,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             mpv = nil
         }
         backendMode = .none
+        lastBurnInVisible = nil
     }
 
     private func recreateMpv(mode: BackendMode, metalLayer: CAMetalLayer?) {
