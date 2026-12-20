@@ -24,7 +24,7 @@
 
 ## 核心功能
 
-- **全格式藍光解碼引擎（MPVKit）**：整合 `libmpv 0.42.0` + `FFmpeg` + `libass` + `dav1d` + `libdovi` + `VideoToolbox` 硬體解碼，原生播放 `.mkv / .mp4 / .mov / .ts / .m2ts / .webm / .avi / .wmv / .asf`，支援 **Dolby TrueHD 7.1 Atmos、DTS-HD MA、AC-3、EAC-3、FLAC、AAC** 多音軌切換與 **ASS / SRT / 藍光 HDMV PGS** 字幕，並內建 **WMV / ASF 專屬軟體流暢解碼配置**（`hwdec=no`、`vd-lavc-skiploopfilter=all`、`framedrop=decoder+vo`、時間戳修正）。
+- **全格式原生 4K 藍光解碼引擎（MPVKit）**：整合 `libmpv 0.42.0` + `FFmpeg` + `libass` + `dav1d` + `libdovi` + `VideoToolbox` 硬體解碼，原生播放 `.mkv / .mp4 / .mov / .ts / .m2ts / .webm / .avi / .wmv / .asf`，支援 **原生 4K UHD（`3840×2160`）1:1 渲染**（控制面板可即時免重開切換 **`4K 原畫` / `2K` / `1080p`** 畫質上限，4K 模式自動切換為 3 組 IOSurface 環形緩衝控管記憶體）、**Dolby TrueHD 7.1 Atmos、DTS-HD MA、AC-3、EAC-3、FLAC、AAC** 多音軌切換與 **ASS / SRT / 藍光 HDMV PGS** 字幕，並內建 **WMV / ASF 專屬軟體流暢解碼配置**（`hwdec=no`、`vd-lavc-skiploopfilter=all`、`framedrop=decoder+vo`、時間戳修正）。
 - **極速快轉跳轉優化**：時間軸滑桿採「拖曳預覽、放手單次跳轉」機制搭配 `libmpv` **關鍵影格瞬跳（`hr-seek=no` + `absolute+keyframes`）** 與 SMB 代理的檔案大小快取及 **128 KB 首塊快速首發**，大幅縮短快轉 10 分鐘以上的等待停頓。
 - **AI 即時 2D → 3D 雙眼立體轉換**：透過 Apple 官方 FP16 Core ML 模型 `DepthAnythingV2SmallF16` 在 Neural Engine 即時運算，搭配 Metal GPU 逐像素合成左右眼畫面，免預先轉檔、開片即享 3D 效果，並可隨時一鍵切換 2D 原畫質／3D 立體模式與即時調整景深強度、焦點平面（出屏／入屏）及防閃爍平滑度。
 - **平面巨幕與弧形巨幕雙模式＋原生環境常駐**：兩種模式皆內建 visionOS 原生環境（月球、胡德山、優勝美地等），觀影時可直接轉動右上角 **Digital Crown 旋鈕** 自由調整沉浸度（0%–100%）。
@@ -61,7 +61,7 @@ flowchart TD
     end
 
     subgraph Core["播放與解碼核心"]
-        MPV["MpvPlaybackEngine (MPVKit / libmpv)<br/>VideoToolbox 硬解 · ARM NEON fast-bilinear (sws-allow-zimg=no)<br/>Noto Sans CJK TC 原生 libass 字幕 · 5 組 IOSurface 環形緩衝"]
+        MPV["MpvPlaybackEngine (MPVKit / libmpv)<br/>VideoToolbox 硬解 · 原生 4K UHD (3840×2160) / 2K / 1080p 即時切換<br/>Noto Sans CJK TC 原生 libass 字幕 · 自適應 3/5 組 IOSurface 環形緩衝"]
     end
 
     subgraph AI["AI 深度與立體合成管線"]
@@ -284,8 +284,8 @@ sequenceDiagram
 1. **連線區網 NAS 與收藏最愛**：
    - 點選左側「**網路串流**」，系統會自動探索區網內的 SMB／WebDAV 裝置，點一下即可填入 IP 並輸入帳號密碼（SMB 共享資料夾可留空，連線後會自動列出所有磁碟）。
    - 點選任意磁碟或資料夾右側的 **★ 星號** 即可加入左側「**我的最愛**」，下次一鍵直達；「網路串流」也會自動記住上次停留的資料夾。
-2. **播放影片與切換 2D / AI 3D**：
-   - 點選影片即會開啟全透明自適應比例的 3D 播放視窗；於控制面板可即時切換 **「平面巨幕」／「弧形巨幕」**、開關 **「AI 2D → 3D」** 與 **「暗房調光」**，並微調 3D 景深強度與出屏／入屏焦點平面。
+2. **播放影片與切換 2D / AI 3D / 4K 原畫**：
+   - 點選影片即會開啟全透明自適應比例的 3D 播放視窗；於控制面板可即時切換 **「平面巨幕」／「弧形巨幕」**、開關 **「AI 2D → 3D」** 與 **「暗房調光」**、即時切換畫質上限（**`4K 原畫` / `2K` / `1080p`**），並微調 3D 景深強度與出屏／入屏焦點平面。
    - **原生環境沉浸**：直接轉動 Vision Pro 右上角的 **Digital Crown** 即可調整月球等系統環境的沉浸度。
    - **移動與縮放**：捏住播放畫面下方的視窗條可自由拖曳至空間任意位置（含躺平時拖到天花板），捏住四周任一角落即可等比例縮放大小；按下播放畫面的 `✕` 會立即停止播放並記憶進度。
 3. **字幕與音軌**：
