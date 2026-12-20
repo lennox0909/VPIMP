@@ -146,6 +146,16 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "io.iina.vision.smb-proxy", qos: .userInitiated, attributes: .concurrent)
     private let state = OSAllocatedUnfairLock(initialState: ProxyState())
+    private let transferredBytes = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    /// Atomically returns and resets the number of video bytes streamed since the last poll.
+    func consumeTransferredBytes() -> UInt64 {
+        transferredBytes.withLock { count in
+            let v = count
+            count = 0
+            return v
+        }
+    }
 
     private init() {}
 
@@ -357,6 +367,7 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
                     inflight?.cancel()
                     break
                 }
+                transferredBytes.withLock { $0 &+= UInt64(chunk.count) }
             }
             connection.cancel()
         } catch {

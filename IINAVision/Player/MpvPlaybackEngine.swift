@@ -100,6 +100,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     }
 
     private let frameState = OSAllocatedUnfairLock(initialState: FrameState())
+    private let streamMetricsLock = OSAllocatedUnfairLock(initialState: (cacheDurationSec: 0.0, cacheSpeedBps: 0.0))
     private let callbackLock = OSAllocatedUnfairLock(initialState: Callbacks())
     private let frameListenerLock = OSAllocatedUnfairLock(initialState: [UUID: @Sendable (SendablePixelBuffer) -> Void]())
 
@@ -124,6 +125,32 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     func removeFrameListener(_ id: UUID) {
         _ = frameListenerLock.withLock { $0.removeValue(forKey: id) }
+    }
+
+    func currentFrameSerial() -> UInt64 {
+        frameState.withLock { $0.frameSerial }
+    }
+
+    func snapshotMetrics() -> (frameSerial: UInt64, width: Int, height: Int, cacheDurationSec: Double, cacheSpeedBytesPerSec: Double) {
+        let (serial, w, h) = frameState.withLock { ($0.frameSerial, $0.width, $0.height) }
+        let (dur, spd) = streamMetricsLock.withLock { ($0.cacheDurationSec, $0.cacheSpeedBps) }
+        return (serial, w, h, dur, spd)
+    }
+
+    func refreshStreamMetricsAsync() {
+        mpvQueue.async { [weak self] in
+            guard let self, let mpv = self.mpv else { return }
+            var dur: Double = 0
+            var spd: Int64 = 0
+            mpv_get_property(mpv, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &dur)
+            mpv_get_property(mpv, "cache-speed", MPV_FORMAT_INT64, &spd)
+            let finalDur = dur.isFinite && dur >= 0 ? dur : 0
+            let finalSpd = spd > 0 ? Double(spd) : 0
+            self.streamMetricsLock.withLock { m in
+                m.cacheDurationSec = finalDur
+                m.cacheSpeedBps = finalSpd
+            }
+        }
     }
 
     func latestPixelBuffer() -> (buffer: CVPixelBuffer, serial: UInt64)? {
