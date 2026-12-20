@@ -114,9 +114,9 @@ final class SpatialPlayerViewModel {
                            VideoThumbnailCache.shared.cachedImage(for: self.activeMediaKey) == nil,
                            let latest = self.activeLatestPixelBuffer() {
                             let key = self.activeMediaKey
-                            let pb = latest.buffer
+                            let wrapped = SendablePixelBuffer(buffer: latest.buffer)
                             DispatchQueue.global(qos: .utility).async {
-                                VideoThumbnailCache.shared.saveSnapshot(from: pb, mediaKey: key)
+                                VideoThumbnailCache.shared.saveSnapshot(from: wrapped.buffer, mediaKey: key)
                             }
                         }
                     }
@@ -185,9 +185,9 @@ final class SpatialPlayerViewModel {
                            VideoThumbnailCache.shared.cachedImage(for: self.activeMediaKey) == nil,
                            let latest = self.activeLatestPixelBuffer() {
                             let key = self.activeMediaKey
-                            let pb = latest.buffer
+                            let wrapped = SendablePixelBuffer(buffer: latest.buffer)
                             DispatchQueue.global(qos: .utility).async {
-                                VideoThumbnailCache.shared.saveSnapshot(from: pb, mediaKey: key)
+                                VideoThumbnailCache.shared.saveSnapshot(from: wrapped.buffer, mediaKey: key)
                             }
                         }
                     }

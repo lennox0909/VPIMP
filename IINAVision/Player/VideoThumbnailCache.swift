@@ -11,20 +11,18 @@ import Libswscale
 import UIKit
 import os
 
-/// Reuses a SINGLE serialized SMBClient session per `(host, port, shareName)` for thumbnail head-reads.
-/// Prevents opening dozens of concurrent SMB logins (which caused NAS `Connection reset by peer` -> SMBClient ByteReader crash).
-private actor SmbThumbnailSession {
+/// Reuses a single serialized SMBClient session per worker for fast head-reads without connection storms.
+private actor SmbThumbnailWorker {
     private var client: SMBClient?
     private var connectedKey: String?
     private var lastUsedAt: Date = .distantPast
 
-    func readHeadBytes(server: NetworkServer, remotePath: String, maxBytes: Int = 2 * 1024 * 1024) async -> Data? {
+    func readBytes(server: NetworkServer, remotePath: String, offset: UInt64 = 0, maxBytes: Int) async -> Data? {
         let (shareName, innerPath) = SmbService.resolveShareAndInnerPath(server: server, remotePath: remotePath)
         guard !shareName.isEmpty, !innerPath.isEmpty else { return nil }
 
         let sessionKey = "\(server.host):\(server.port)|\(server.username)|\(shareName)"
 
-        // Reconnect if server/share changed or session has been idle for > 45s
         if client == nil || connectedKey != sessionKey || Date().timeIntervalSince(lastUsedAt) > 45 {
             await disconnect()
             let newClient = SMBClient(host: server.host, port: server.port)
@@ -47,15 +45,16 @@ private actor SmbThumbnailSession {
             var buffer = Data()
             buffer.reserveCapacity(maxBytes)
 
-            let chunkSize: UInt32 = 256 * 1024
-            var offset: UInt64 = 0
+            // Read in 512 KB chunks (most videos need only 1 single SMB read!)
+            let chunkSize: UInt32 = 512 * 1024
+            var curOffset = offset
 
             while buffer.count < maxBytes {
                 let remaining = UInt32(min(Int(chunkSize), maxBytes - buffer.count))
-                let chunk = try await reader.read(offset: offset, length: remaining)
+                let chunk = try await reader.read(offset: curOffset, length: remaining)
                 if chunk.isEmpty { break }
                 buffer.append(chunk)
-                offset += UInt64(chunk.count)
+                curOffset += UInt64(chunk.count)
                 if chunk.count < Int(remaining) { break }
             }
 
@@ -63,7 +62,6 @@ private actor SmbThumbnailSession {
             lastUsedAt = Date()
             return buffer.isEmpty ? nil : buffer
         } catch {
-            // Reset broken session cleanly so next file starts fresh
             await disconnect()
             return nil
         }
@@ -79,17 +77,22 @@ private actor SmbThumbnailSession {
 }
 
 /// Persistent on-disk + in-memory video thumbnail generator & cache for Local, SMB NAS, and WebDAV files.
-/// Uses a single reused SMB session to read only the first 2 MB of each video and decodes 1 keyframe locally via FFmpeg.
+/// Uses a 2-worker reused SMB pool + fast 512 KB first-pass read + parallel FFmpeg decode so thumbnails pop in rapidly.
 final class VideoThumbnailCache: @unchecked Sendable {
 
     static let shared = VideoThumbnailCache()
 
     private let memoryCache = NSCache<NSString, UIImage>()
     private let cacheDir: URL
-    private let extractQueue = DispatchQueue(label: "io.iina.vision.thumb.extract", qos: .utility)
+    private let extractQueue = DispatchQueue(label: "io.iina.vision.thumb.extract", qos: .userInitiated, attributes: .concurrent)
+    private let decodeSemaphore = DispatchSemaphore(value: 2)
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private let smbSession = SmbThumbnailSession()
+
+    // 2 persistent reused SMB workers (2 total connections max -> fast parallel loading, zero connection storm)
+    private let smbWorkers = [SmbThumbnailWorker(), SmbThumbnailWorker()]
+    private let workerCounter = OSAllocatedUnfairLock(initialState: 0)
     private let inflightLock = OSAllocatedUnfairLock(initialState: [String: Task<UIImage?, Never>]())
+    private let failedLock = OSAllocatedUnfairLock(initialState: Set<String>())
 
     private init() {
         memoryCache.countLimit = 400
@@ -103,6 +106,15 @@ final class VideoThumbnailCache: @unchecked Sendable {
 
     static func mediaKey(serverId: String, remotePath: String) -> String {
         "net:\(serverId):\(remotePath)"
+    }
+
+    private func nextSmbWorker() -> SmbThumbnailWorker {
+        let idx = workerCounter.withLock { c -> Int in
+            let current = c
+            c &+= 1
+            return current % 2
+        }
+        return smbWorkers[idx]
     }
 
     /// Synchronously returns a cached thumbnail from RAM or disk (0 network I/O).
@@ -133,6 +145,7 @@ final class VideoThumbnailCache: @unchecked Sendable {
         let scaled = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let cgImage = ciContext.createCGImage(scaled, from: scaled.extent) else { return }
         let uiImage = UIImage(cgImage: cgImage)
+        failedLock.withLock { _ = $0.remove(mediaKey) }
         store(uiImage, for: mediaKey)
     }
 
@@ -146,6 +159,9 @@ final class VideoThumbnailCache: @unchecked Sendable {
         if let existing = cachedImage(for: key) {
             return existing
         }
+        if failedLock.withLock({ $0.contains(key) }) {
+            return nil
+        }
 
         let task = inflightLock.withLock { map -> Task<UIImage?, Never> in
             if let existingTask = map[key] {
@@ -157,41 +173,91 @@ final class VideoThumbnailCache: @unchecked Sendable {
                     self.inflightLock.withLock { _ = $0.removeValue(forKey: key) }
                 }
 
+                let result: UIImage?
                 switch server.protocol {
                 case .smb:
-                    // Single reused SMB session reads only the first 2 MB -> zero connection storm, zero ByteReader crash!
-                    guard let headData = await self.smbSession.readHeadBytes(
+                    result = await self.extractSmbThumbnailFast(
                         server: server,
                         remotePath: remotePath,
-                        maxBytes: 2 * 1024 * 1024
-                    ) else {
-                        return nil
-                    }
-                    let ext = (fileName as NSString).pathExtension.lowercased()
-                    let safeExt = ext.isEmpty ? "mkv" : ext
-                    let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-                        .appendingPathComponent("vpimp_thumb_\(UUID().uuidString).\(safeExt)")
-                    do {
-                        try headData.write(to: tmpURL, options: .atomic)
-                    } catch {
-                        return nil
-                    }
-                    defer { try? FileManager.default.removeItem(at: tmpURL) }
-                    return await self.runLocalFFmpegExtraction(urlString: tmpURL.path, headers: [:], mediaKey: key, allowSeek: false)
+                        fileName: fileName,
+                        mediaKey: key
+                    )
 
                 case .webdav:
                     guard let url = WebDavService.buildURL(server: server, remotePath: remotePath, trailingSlash: false) else {
                         return nil
                     }
                     let headers = WebDavService.authHeaders(for: server)
-                    return await self.runLocalFFmpegExtraction(urlString: url.absoluteString, headers: headers, mediaKey: key, allowSeek: true)
+                    result = await self.runLocalFFmpegExtraction(urlString: url.absoluteString, headers: headers, mediaKey: key, allowSeek: true)
                 }
+
+                if result == nil {
+                    self.failedLock.withLock { _ = $0.insert(key) }
+                }
+                return result
             }
             map[key] = newTask
             return newTask
         }
 
         return await task.value
+    }
+
+    /// Fast 2-pass SMB head-read: tries a single 512 KB read first (succeeds in ~40ms for most videos),
+    /// only escalating to 2 MB if the container has large leading attachments/headers.
+    private func extractSmbThumbnailFast(
+        server: NetworkServer,
+        remotePath: String,
+        fileName: String,
+        mediaKey: String
+    ) async -> UIImage? {
+        let worker = nextSmbWorker()
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        let safeExt = ext.isEmpty ? "mkv" : ext
+
+        // Pass 1: 512 KB single SMB read
+        guard var headData = await worker.readBytes(
+            server: server,
+            remotePath: remotePath,
+            offset: 0,
+            maxBytes: 512 * 1024
+        ) else {
+            return nil
+        }
+
+        if let img = await decodeFromData(headData, ext: safeExt, mediaKey: mediaKey) {
+            return img
+        }
+
+        // For non-faststart MP4/MOV without a leading `moov` atom, skip Pass 2 immediately (avoid wasting 1.5 MB)
+        if (safeExt == "mp4" || safeExt == "mov" || safeExt == "m4v"),
+           headData.range(of: Data("moov".utf8)) == nil {
+            return nil
+        }
+
+        // Pass 2 (only if 512 KB wasn't enough, e.g. BluRay MKV with big embedded fonts): read next 1.5 MB
+        if let extra = await worker.readBytes(
+            server: server,
+            remotePath: remotePath,
+            offset: UInt64(headData.count),
+            maxBytes: 1536 * 1024
+        ) {
+            headData.append(extra)
+            return await decodeFromData(headData, ext: safeExt, mediaKey: mediaKey)
+        }
+        return nil
+    }
+
+    private func decodeFromData(_ data: Data, ext: String, mediaKey: String) async -> UIImage? {
+        let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("vpimp_thumb_\(UUID().uuidString).\(ext)")
+        do {
+            try data.write(to: tmpURL, options: .atomic)
+        } catch {
+            return nil
+        }
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+        return await runLocalFFmpegExtraction(urlString: tmpURL.path, headers: [:], mediaKey: mediaKey, allowSeek: false)
     }
 
     /// Returns a cached thumbnail or extracts one on demand for any Watch History item (Local, SMB, WebDAV, URL).
@@ -254,6 +320,9 @@ final class VideoThumbnailCache: @unchecked Sendable {
                     continuation.resume(returning: nil)
                     return
                 }
+                self.decodeSemaphore.wait()
+                defer { self.decodeSemaphore.signal() }
+
                 if let already = self.cachedImage(for: mediaKey) {
                     continuation.resume(returning: already)
                     return
@@ -285,7 +354,7 @@ final class VideoThumbnailCache: @unchecked Sendable {
         return cacheDir.appendingPathComponent("\(hex).jpg")
     }
 
-    // MARK: - Universal FFmpeg Keyframe Extractor
+    // MARK: - Fast FFmpeg Keyframe Extractor
 
     private static func extractKeyframeWithFFmpeg(
         urlString: String,
@@ -299,9 +368,9 @@ final class VideoThumbnailCache: @unchecked Sendable {
             if fmtCtx != nil { avformat_close_input(&fmtCtx) }
         }
 
-        av_dict_set(&opts, "probesize", "2097152", 0)
-        av_dict_set(&opts, "analyzeduration", "2000000", 0)
-        av_dict_set(&opts, "rw_timeout", "6000000", 0)
+        av_dict_set(&opts, "probesize", "524288", 0)
+        av_dict_set(&opts, "analyzeduration", "500000", 0)
+        av_dict_set(&opts, "rw_timeout", "5000000", 0)
         if !headers.isEmpty {
             let headerStr = headers.map { "\($0.key): \($0.value)\r\n" }.joined()
             av_dict_set(&opts, "headers", headerStr, 0)
@@ -310,9 +379,10 @@ final class VideoThumbnailCache: @unchecked Sendable {
         guard avformat_open_input(&fmtCtx, urlString, nil, &opts) >= 0, let fmt = fmtCtx else {
             return nil
         }
-        guard avformat_find_stream_info(fmt, nil) >= 0 else {
-            return nil
-        }
+
+        // Fast stream discovery without spending hundreds of ms analyzing TrueHD/DTS audio tracks
+        fmt.pointee.max_analyze_duration = 300_000
+        _ = avformat_find_stream_info(fmt, nil)
 
         var videoStreamIdx: Int32 = -1
         for i in 0..<Int(fmt.pointee.nb_streams) {
@@ -341,13 +411,15 @@ final class VideoThumbnailCache: @unchecked Sendable {
 
         guard avcodec_parameters_to_context(ctx, codecPar) >= 0 else { return nil }
         ctx.pointee.thread_count = 2
+        ctx.pointee.flags2 |= AV_CODEC_FLAG2_FAST
+        ctx.pointee.skip_loop_filter = AVDISCARD_ALL
         guard avcodec_open2(ctx, decoder, nil) >= 0 else { return nil }
 
         var didSeek = false
         if allowSeek, fmt.pointee.duration > 0 {
             let durSec = Double(fmt.pointee.duration) / Double(AV_TIME_BASE)
             if durSec > 12.0 {
-                let seekSec = min(45.0, max(5.0, durSec * 0.10))
+                let seekSec = min(30.0, max(5.0, durSec * 0.10))
                 let targetTS = Int64(seekSec * Double(AV_TIME_BASE))
                 if av_seek_frame(fmt, -1, targetTS, AVSEEK_FLAG_BACKWARD) >= 0 {
                     avcodec_flush_buffers(ctx)
@@ -387,8 +459,8 @@ final class VideoThumbnailCache: @unchecked Sendable {
 
         var videoPackets = 0
         var totalPackets = 0
-        let maxVideoPackets = 350
-        let maxTotalPackets = 3000
+        let maxVideoPackets = 160
+        let maxTotalPackets = 1200
 
         while videoPackets < maxVideoPackets, totalPackets < maxTotalPackets, av_read_frame(fmt, pkt) >= 0 {
             defer { av_packet_unref(pkt) }
