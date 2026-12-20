@@ -93,6 +93,7 @@ final class VideoThumbnailCache: @unchecked Sendable {
     private let workerCounter = OSAllocatedUnfairLock(initialState: 0)
     private let inflightLock = OSAllocatedUnfairLock(initialState: [String: Task<UIImage?, Never>]())
     private let failedLock = OSAllocatedUnfairLock(initialState: Set<String>())
+    private let preloadLock = OSAllocatedUnfairLock(initialState: Task<Void, Never>?.none)
 
     private init() {
         memoryCache.countLimit = 400
@@ -131,6 +132,36 @@ final class VideoThumbnailCache: @unchecked Sendable {
         }
         memoryCache.setObject(img, forKey: nsKey)
         return img
+    }
+
+    /// Quietly preloads & caches thumbnails for all uncached videos in a folder in the background,
+    /// continuing even after the user starts playing a video and switches to the Player tab.
+    func preloadFolder(server: NetworkServer, entries: [RemoteFileItem]) {
+        let videoItems = entries.filter { !$0.isDirectory }
+        guard !videoItems.isEmpty else { return }
+
+        let newTask = Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            for item in videoItems {
+                if Task.isCancelled { break }
+                let key = Self.mediaKey(serverId: server.id, remotePath: item.path)
+                if self.cachedImage(for: key) != nil { continue }
+                if self.failedLock.withLock({ $0.contains(key) }) { continue }
+
+                _ = await self.thumbnail(
+                    forNetworkServer: server,
+                    remotePath: item.path,
+                    fileName: item.name
+                )
+                // Gentle yield between files so active 3D video playback keeps 100% network & CPU priority
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
+        }
+
+        preloadLock.withLock { prev in
+            prev?.cancel()
+            prev = newTask
+        }
     }
 
     /// Saves a snapshot directly from an active playback `CVPixelBuffer` (zero extra network I/O).

@@ -445,6 +445,8 @@ struct NetworkBrowserView: View {
             case .webdav:
                 entries = try await WebDavService.listDirectory(server: srv, remotePath: currentPath)
             }
+            // Start detached background thumbnail caching so uncached videos keep loading even while playing a movie
+            VideoThumbnailCache.shared.preloadFolder(server: srv, entries: entries)
         } catch {
             entries = []
             errorMessage = error.localizedDescription
