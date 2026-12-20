@@ -414,19 +414,38 @@ struct ContentView: View {
 
 /// Isolated timeline view so periodic playback time updates only re-render the slider,
 /// never invalidating the parent ContentView or flickering open Audio/Subtitle/Speed menus.
+/// Only commits a single seek when the user finishes dragging so SMB/libmpv never queues dozens of seeks.
 private struct PlaybackTimelineBar: View {
     @Bindable var viewModel: SpatialPlayerViewModel
+    @State private var isScrubbing = false
+    @State private var scrubTimeSec: Double = 0
 
     var body: some View {
+        let displayedTime = isScrubbing ? scrubTimeSec : viewModel.currentTimeSec
         HStack(spacing: 12) {
-            Text(SpatialPlayerViewModel.formatTime(viewModel.currentTimeSec))
+            Text(SpatialPlayerViewModel.formatTime(displayedTime))
                 .font(.caption.monospacedDigit())
             Slider(
                 value: Binding(
-                    get: { viewModel.currentTimeSec },
-                    set: { viewModel.seek(to: $0) }
+                    get: { isScrubbing ? scrubTimeSec : viewModel.currentTimeSec },
+                    set: { newVal in
+                        scrubTimeSec = newVal
+                        if !isScrubbing {
+                            // Direct tap on track (not a drag) commits immediately
+                            viewModel.seek(to: newVal)
+                        }
+                    }
                 ),
-                in: 0...max(1.0, viewModel.durationSec)
+                in: 0...max(1.0, viewModel.durationSec),
+                onEditingChanged: { editing in
+                    if editing {
+                        scrubTimeSec = viewModel.currentTimeSec
+                        isScrubbing = true
+                    } else {
+                        isScrubbing = false
+                        viewModel.seek(to: scrubTimeSec)
+                    }
+                }
             )
             Text(SpatialPlayerViewModel.formatTime(viewModel.durationSec))
                 .font(.caption.monospacedDigit())

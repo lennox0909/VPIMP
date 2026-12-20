@@ -211,7 +211,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             let clamped = max(0, seconds)
             self.lastKnownTimeSec = clamped
             guard self.mpv != nil else { return }
-            self.command(["seek", String(format: "%.3f", clamped), "absolute"])
+            // Keyframe seek jumps instantly to the nearest I-frame without decoding hundreds of intermediate frames
+            self.command(["seek", String(format: "%.3f", clamped), "absolute+keyframes"])
         }
     }
 
@@ -359,6 +360,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_set_option_string(handle, "demuxer-max-bytes", "128MiB")
         mpv_set_option_string(handle, "demuxer-max-back-bytes", "32MiB")
         mpv_set_option_string(handle, "network-timeout", "20")
+        mpv_set_option_string(handle, "hr-seek", "no")
         mpv_set_option_string(handle, "sub-auto", "fuzzy")
         mpv_set_option_string(handle, "subs-match-os-language", "yes")
         mpv_set_option_string(handle, "subs-fallback", "yes")

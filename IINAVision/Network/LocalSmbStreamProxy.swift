@@ -18,6 +18,7 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
         var listener: NWListener?
         var port: UInt16 = 0
         var targets: [String: Target] = [:]
+        var fileSizes: [String: Int64] = [:]
     }
 
     private let queue = DispatchQueue(label: "io.iina.vision.smb-proxy", attributes: .concurrent)
@@ -29,7 +30,10 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
         let listenPort = try await ensureStarted()
         let token = UUID().uuidString
         state.withLock { s in
-            if s.targets.count > 32 { s.targets.removeAll() }
+            if s.targets.count > 32 {
+                s.targets.removeAll()
+                s.fileSizes.removeAll()
+            }
             s.targets[token] = Target(server: server, remotePath: remotePath, fileName: fileName)
         }
 
@@ -162,8 +166,14 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
             defer { Task { _ = try? await client.logoff() } }
             try await client.connectShare(shareName)
 
-            let info = try await client.fileInfo(path: innerPath)
-            let fileSize = Int64(info.standardInformation.endOfFile)
+            let fileSize: Int64
+            if let cachedSize = state.withLock({ $0.fileSizes[token] }) {
+                fileSize = cachedSize
+            } else {
+                let info = try await client.fileInfo(path: innerPath)
+                fileSize = Int64(info.standardInformation.endOfFile)
+                state.withLock { $0.fileSizes[token] = fileSize }
+            }
             guard let range = parseRange(rangeHeader, totalSize: fileSize) else {
                 await sendSimpleResponse(connection, status: "416 Range Not Satisfiable")
                 return
@@ -195,14 +205,18 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
             let reader = client.fileReader(path: innerPath)
             defer { Task { _ = try? await reader.close() } }
 
-            // Pipelined 1 MB SMB read-ahead: fetch chunk N+1 from NAS while sending chunk N to libmpv
-            let chunkSize: Int64 = 1024 * 1024
+            // Fast first-byte ramp: fetch 128 KB first so seek resumes immediately, then pipeline 1 MB chunks
+            let initialChunkSize: Int64 = 128 * 1024
+            let steadyChunkSize: Int64 = 1024 * 1024
+            var isFirstChunk = true
             var nextReadOffset = UInt64(range.start)
             var remainingToRead = contentLength
 
             func scheduleNextChunk() -> Task<Data, Error>? {
                 guard remainingToRead > 0 else { return nil }
-                let len = UInt32(min(chunkSize, remainingToRead))
+                let targetChunk = isFirstChunk ? initialChunkSize : steadyChunkSize
+                isFirstChunk = false
+                let len = UInt32(min(targetChunk, remainingToRead))
                 let off = nextReadOffset
                 nextReadOffset += UInt64(len)
                 remainingToRead -= Int64(len)
