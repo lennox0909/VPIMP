@@ -238,6 +238,8 @@ final class StereoDIBRSynthesizer {
         }
 
         cmdBuf.commit()
+        // Periodically flush CVMetalTextureCache so 12Hz Core ML depth CVPixelBuffers don't retain Metal textures
+        CVMetalTextureCacheFlush(textureCache, 0)
     }
 
     private func wrapDepthTexture(_ pb: CVPixelBuffer, cache: CVMetalTextureCache) -> MTLTexture? {

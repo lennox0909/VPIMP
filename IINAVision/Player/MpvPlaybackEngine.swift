@@ -361,8 +361,13 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_set_option_string(handle, "sub-auto", "fuzzy")
         mpv_set_option_string(handle, "subs-match-os-language", "yes")
         mpv_set_option_string(handle, "subs-fallback", "yes")
+        mpv_set_option_string(handle, "sub-codepage", "auto")
+        mpv_set_option_string(handle, "sub-font", "PingFang TC")
+        mpv_set_option_string(handle, "embeddedfonts", "yes")
         mpv_set_option_string(handle, "profile", "fast")
         mpv_set_option_string(handle, "vd-lavc-threads", "0")
+        mpv_set_option_string(handle, "vd-lavc-fast", "yes")
+        mpv_set_option_string(handle, "vd-lavc-skiploopfilter", "nonref")
 
         switch mode {
         case .gpuMetalLayer:
@@ -378,8 +383,10 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
         case .realityKitTexture:
             // Fast non-blocking IOSurface render for RealityKit 3D LowLevelTexture + Core ML depth
+            // Disable slow single-threaded zimg on 10-bit HDR/BT.2020 so ARM NEON libswscale stays locked at 60fps
             mpv_set_option_string(handle, "vo", "libmpv")
             mpv_set_option_string(handle, "hwdec", "videotoolbox-copy")
+            mpv_set_option_string(handle, "sws-allow-zimg", "no")
             mpv_set_option_string(handle, "sws-scaler", "fast-bilinear")
             mpv_set_option_string(handle, "sws-fast", "yes")
             mpv_set_option_string(handle, "framedrop", "vo")
@@ -426,7 +433,6 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_observe_property(handle, 6, "aid", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 7, "sid", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 8, "video-params/aspect", MPV_FORMAT_DOUBLE)
-        mpv_observe_property(handle, 9, "sub-text", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 10, "track-list/count", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 11, "video-params/gamma", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 12, "video-params/primaries", MPV_FORMAT_STRING)

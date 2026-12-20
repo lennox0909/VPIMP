@@ -64,7 +64,8 @@ enum SubtitleAutoLoader {
         return score
     }
 
-    /// Scans the local folder containing `videoURL` for matching subtitle files.
+    /// Scans the local folder containing `videoURL` for matching subtitle files and normalizes
+    /// legacy Big5 / GB18030 / GBK / UTF-16 text subtitles to clean UTF-8 so libass never renders tofu boxes.
     static func findLocalSubtitles(for videoURL: URL) -> [URL] {
         let dir = videoURL.deletingLastPathComponent()
         let videoName = videoURL.lastPathComponent
@@ -76,9 +77,73 @@ enum SubtitleAutoLoader {
             return []
         }
 
-        return contents
+        let matched = contents
             .filter { matches(videoName: videoName, subtitleName: $0.lastPathComponent) }
             .sorted { priorityScore(for: $0.lastPathComponent) > priorityScore(for: $1.lastPathComponent) }
+
+        return matched.map { stageNormalizedSubtitle(from: $0) }
+    }
+
+    /// Ensures a local text subtitle file is UTF-8 encoded (transcoding Big5/GB18030/UTF-16 if needed)
+    /// and staged in the temporary cache folder for `libmpv`.
+    static func stageNormalizedSubtitle(from sourceURL: URL) -> URL {
+        let ext = sourceURL.pathExtension.lowercased()
+        // Only transcode text-based subtitle formats; leave binary formats (.sup/.idx/.sub) untouched
+        let textExts: Set<String> = ["srt", "ass", "ssa", "vtt", "lrc", "smi", "txt"]
+        guard textExts.contains(ext),
+              let rawData = try? Data(contentsOf: sourceURL),
+              !rawData.isEmpty else {
+            return sourceURL
+        }
+        let utf8Data = normalizeToUTF8(data: rawData)
+        let cacheDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("vpimp_subs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let dest = cacheDir.appendingPathComponent(sourceURL.lastPathComponent)
+        if (try? utf8Data.write(to: dest, options: .atomic)) != nil {
+            return dest
+        }
+        return sourceURL
+    }
+
+    /// Auto-detects UTF-8 / UTF-16 / Big5-HKSCS / GB18030 / Shift-JIS / EUC-KR and transcodes to clean UTF-8.
+    static func normalizeToUTF8(data: Data) -> Data {
+        // 1. UTF-8 BOM or valid UTF-8
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            return data
+        }
+        if String(data: data, encoding: .utf8) != nil {
+            return data
+        }
+        // 2. UTF-16 with BOM (LE / BE)
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            if let str = String(data: data, encoding: .utf16), let out = str.data(using: .utf8) {
+                return out
+            }
+        }
+        // 3. Common CJK legacy encodings (Traditional Chinese Big5-HKSCS/Big5, Simplified Chinese GB18030/GBK, Shift-JIS, EUC-KR)
+        let cfEncodings: [CFStringEncodings] = [
+            .big5_HKSCS_1999,
+            .big5,
+            .GB_18030_2000,
+            .dosChineseTrad,
+            .dosChineseSimplif,
+            .shiftJIS,
+            .EUC_KR
+        ]
+        for cfEnc in cfEncodings {
+            let nsEnc = CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(cfEnc.rawValue))
+            let strEnc = String.Encoding(rawValue: nsEnc)
+            if let decoded = String(data: data, encoding: strEnc),
+               let utf8 = decoded.data(using: .utf8) {
+                return utf8
+            }
+        }
+        // 4. Fallback to UTF-16LE without BOM or ISO Latin-1
+        if let str = String(data: data, encoding: .utf16LittleEndian), let out = str.data(using: .utf8) {
+            return out
+        }
+        return data
     }
 
     /// Scans the same SMB or WebDAV folder as `remotePath`, downloads matching subtitle files to a temp cache,
@@ -122,8 +187,11 @@ enum SubtitleAutoLoader {
                     data = try await WebDavService.downloadSmallFile(server: server, remotePath: item.path)
                 }
                 guard !data.isEmpty else { continue }
+                let ext = (item.name as NSString).pathExtension.lowercased()
+                let textExts: Set<String> = ["srt", "ass", "ssa", "vtt", "lrc", "smi", "txt"]
+                let finalData = textExts.contains(ext) ? normalizeToUTF8(data: data) : data
                 let localURL = cacheDir.appendingPathComponent(item.name)
-                try data.write(to: localURL, options: .atomic)
+                try finalData.write(to: localURL, options: .atomic)
                 staged.append(localURL)
             } catch {
                 continue

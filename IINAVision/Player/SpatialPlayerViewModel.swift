@@ -542,23 +542,15 @@ final class SpatialPlayerViewModel {
     }
 
     /// Manually loads a user-selected external subtitle file (.srt / .ass / .ssa / .vtt / .sub).
+    /// Automatically normalizes Big5 / GB18030 / UTF-16 text subtitles to UTF-8 to prevent tofu boxes.
     func loadExternalSubtitleFile(url: URL) {
         let accessed = url.startAccessingSecurityScopedResource()
         defer {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
-        let cacheDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("vpimp_subs", isDirectory: true)
-        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        let dest = cacheDir.appendingPathComponent(url.lastPathComponent)
-        try? FileManager.default.removeItem(at: dest)
-        if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
-            mpvEngine.addExternalSubtitle(path: dest.path, select: true)
-            showBanner("已載入外掛字幕：\(url.lastPathComponent)")
-        } else {
-            mpvEngine.addExternalSubtitle(path: url.path, select: true)
-            showBanner("已載入外掛字幕：\(url.lastPathComponent)")
-        }
+        let stagedURL = SubtitleAutoLoader.stageNormalizedSubtitle(from: url)
+        mpvEngine.addExternalSubtitle(path: stagedURL.path, select: true)
+        showBanner("已載入外掛字幕：\(url.lastPathComponent)")
     }
 
     private func autoLoadMatchingSubtitles(autoSelectFirst: Bool) {
