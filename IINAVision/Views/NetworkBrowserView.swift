@@ -569,6 +569,7 @@ private struct RemoteVideoThumbnailView: View {
     let fileName: String
 
     @State private var image: UIImage?
+    @State private var isLoading = false
 
     private var cacheKey: String {
         VideoThumbnailCache.mediaKey(serverId: server.id, remotePath: remotePath)
@@ -583,6 +584,9 @@ private struct RemoteVideoThumbnailView: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+            } else if isLoading {
+                ProgressView()
+                    .controlSize(.small)
             } else {
                 Image(systemName: "film")
                     .font(.title3)
@@ -600,11 +604,13 @@ private struct RemoteVideoThumbnailView: View {
                 image = cached
                 return
             }
+            isLoading = true
             let fetched = await VideoThumbnailCache.shared.thumbnail(
                 forNetworkServer: server,
                 remotePath: remotePath,
                 fileName: fileName
             )
+            isLoading = false
             if !Task.isCancelled, let fetched {
                 image = fetched
             }

@@ -81,22 +81,7 @@ struct WatchHistoryView: View {
             } label: {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .top, spacing: 10) {
-                        if let thumb = VideoThumbnailCache.shared.cachedImage(for: item.mediaKey) {
-                            Image(uiImage: thumb)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 96, height: 54)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(.white.opacity(0.12), lineWidth: 0.75)
-                                )
-                        } else {
-                            Image(systemName: item.sourceType == .network ? "server.rack" : "film")
-                                .font(.title3)
-                                .foregroundStyle(item.sourceType == .network ? .green : .blue)
-                                .frame(width: 28)
-                        }
+                        HistoryVideoThumbnailView(item: item)
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(item.title)
@@ -170,6 +155,45 @@ struct WatchHistoryView: View {
             }
             .buttonStyle(.borderless)
             .padding(6)
+        }
+    }
+}
+
+/// 16:9 cached static preview thumbnail for Watch History cards (Local, SMB NAS, WebDAV, URL).
+private struct HistoryVideoThumbnailView: View {
+    let item: WatchHistoryItem
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.black.opacity(0.35))
+
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: item.sourceType == .network ? "server.rack" : "film")
+                    .font(.title3)
+                    .foregroundStyle(item.sourceType == .network ? .green : .blue)
+            }
+        }
+        .frame(width: 96, height: 54)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(.white.opacity(0.12), lineWidth: 0.75)
+        )
+        .task(id: item.mediaKey) {
+            if let cached = VideoThumbnailCache.shared.cachedImage(for: item.mediaKey) {
+                image = cached
+                return
+            }
+            let fetched = await VideoThumbnailCache.shared.thumbnail(forHistoryItem: item)
+            if !Task.isCancelled, let fetched {
+                image = fetched
+            }
         }
     }
 }

@@ -11,22 +11,22 @@ import UIKit
 import os
 
 /// Persistent on-disk + in-memory video thumbnail generator & cache for Local, SMB NAS, and WebDAV files.
-/// Uses FFmpeg (`Libavformat` + `Libavcodec` + `Libswscale`) to extract a single keyframe from any format
-/// (MKV, WMV, MP4, MOV, AVI, TS, WebM) and caches 320×180 JPEG previews inside `Library/Caches/vpimp_thumbnails/`.
+/// Uses FFmpeg (`Libavformat` + `Libavcodec` + `Libswscale`) with 2-stage seek fallback so EVERY video format
+/// (MKV, WMV, ASF, MP4, MOV, AVI, TS, WebM) reliably produces a cached 320×180 JPEG preview.
 final class VideoThumbnailCache: @unchecked Sendable {
 
     static let shared = VideoThumbnailCache()
 
     private let memoryCache = NSCache<NSString, UIImage>()
     private let cacheDir: URL
-    private let extractQueue = DispatchQueue(label: "io.iina.vision.thumb.extract", qos: .utility)
-    private let concurrencySemaphore = DispatchSemaphore(value: 1)
+    private let extractQueue = DispatchQueue(label: "io.iina.vision.thumb.extract", qos: .utility, attributes: .concurrent)
+    private let concurrencySemaphore = DispatchSemaphore(value: 2)
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private let inflightLock = OSAllocatedUnfairLock(initialState: Set<String>())
+    private let inflightLock = OSAllocatedUnfairLock(initialState: [String: Task<UIImage?, Never>]())
 
     private init() {
-        memoryCache.countLimit = 300
-        memoryCache.totalCostLimit = 64 * 1024 * 1024 // 64 MB RAM cap
+        memoryCache.countLimit = 400
+        memoryCache.totalCostLimit = 80 * 1024 * 1024
 
         let cachesRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
@@ -69,7 +69,7 @@ final class VideoThumbnailCache: @unchecked Sendable {
         store(uiImage, for: mediaKey)
     }
 
-    /// Returns a cached thumbnail immediately, or extracts a single keyframe in the background and caches it.
+    /// Returns a cached thumbnail immediately, or extracts & caches one in the background for SMB / WebDAV files.
     func thumbnail(
         forNetworkServer server: NetworkServer,
         remotePath: String,
@@ -80,44 +80,98 @@ final class VideoThumbnailCache: @unchecked Sendable {
             return existing
         }
 
-        // Deduplicate concurrent requests for the same mediaKey
-        let shouldStart = inflightLock.withLock { set -> Bool in
-            if set.contains(key) { return false }
-            set.insert(key)
-            return true
+        // Coalesce duplicate requests so all callers await the SAME in-flight extraction task
+        let task = inflightLock.withLock { map -> Task<UIImage?, Never> in
+            if let existingTask = map[key] {
+                return existingTask
+            }
+            let newTask = Task<UIImage?, Never> { [weak self] in
+                guard let self else { return nil }
+                defer {
+                    self.inflightLock.withLock { _ = $0.removeValue(forKey: key) }
+                }
+
+                let targetURLString: String
+                var headers: [String: String] = [:]
+
+                switch server.protocol {
+                case .smb:
+                    guard let proxyURL = try? await LocalSmbStreamProxy.shared.registerStream(
+                        server: server,
+                        remotePath: remotePath,
+                        fileName: fileName
+                    ) else {
+                        return nil
+                    }
+                    targetURLString = proxyURL.absoluteString
+
+                case .webdav:
+                    guard let url = WebDavService.buildURL(server: server, remotePath: remotePath, trailingSlash: false) else {
+                        return nil
+                    }
+                    targetURLString = url.absoluteString
+                    headers = WebDavService.authHeaders(for: server)
+                }
+
+                return await self.runExtraction(urlString: targetURLString, headers: headers, mediaKey: key)
+            }
+            map[key] = newTask
+            return newTask
         }
-        guard shouldStart else { return nil }
-        defer {
-            inflightLock.withLock { _ = $0.remove(key) }
+
+        return await task.value
+    }
+
+    /// Returns a cached thumbnail or extracts one on demand for any Watch History item (Local, SMB, WebDAV, URL).
+    func thumbnail(forHistoryItem item: WatchHistoryItem) async -> UIImage? {
+        if let existing = cachedImage(for: item.mediaKey) {
+            return existing
         }
 
-        if Task.isCancelled { return nil }
-
-        let targetURLString: String
-        var headers: [String: String] = [:]
-
-        switch server.protocol {
-        case .smb:
-            guard let proxyURL = try? await LocalSmbStreamProxy.shared.registerStream(
-                server: server,
-                remotePath: remotePath,
-                fileName: fileName
-            ) else {
+        switch item.sourceType {
+        case .network:
+            guard let serverId = item.serverId,
+                  let remotePath = item.remotePath,
+                  let server = await MainActor.run(body: {
+                      NetworkServerStore.load().first(where: { $0.id == serverId })
+                  }) else {
                 return nil
             }
-            targetURLString = proxyURL.absoluteString
+            return await thumbnail(forNetworkServer: server, remotePath: remotePath, fileName: item.title)
 
-        case .webdav:
-            guard let url = WebDavService.buildURL(server: server, remotePath: remotePath, trailingSlash: false) else {
-                return nil
+        case .local:
+            var targetURL: URL? = nil
+            var scoped = false
+            if let bookmark = item.localBookmarkData {
+                var stale = false
+                if let resolved = try? URL(
+                    resolvingBookmarkData: bookmark,
+                    options: [],
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &stale
+                ) {
+                    scoped = resolved.startAccessingSecurityScopedResource()
+                    targetURL = resolved
+                }
             }
-            targetURLString = url.absoluteString
-            headers = WebDavService.authHeaders(for: server)
+            if targetURL == nil, let str = item.directURLString, let url = URL(string: str) {
+                scoped = url.startAccessingSecurityScopedResource()
+                targetURL = url
+            }
+            guard let localURL = targetURL else { return nil }
+            defer {
+                if scoped { localURL.stopAccessingSecurityScopedResource() }
+            }
+            return await runExtraction(urlString: localURL.path, headers: [:], mediaKey: item.mediaKey)
+
+        case .url:
+            guard let str = item.directURLString else { return nil }
+            return await runExtraction(urlString: str, headers: [:], mediaKey: item.mediaKey)
         }
+    }
 
-        if Task.isCancelled { return nil }
-
-        let extracted: UIImage? = await withCheckedContinuation { continuation in
+    private func runExtraction(urlString: String, headers: [String: String], mediaKey: String) async -> UIImage? {
+        await withCheckedContinuation { continuation in
             extractQueue.async { [weak self] in
                 guard let self else {
                     continuation.resume(returning: nil)
@@ -126,14 +180,18 @@ final class VideoThumbnailCache: @unchecked Sendable {
                 self.concurrencySemaphore.wait()
                 defer { self.concurrencySemaphore.signal() }
 
-                let img = Self.extractKeyframeWithFFmpeg(urlString: targetURLString, headers: headers)
+                if let already = self.cachedImage(for: mediaKey) {
+                    continuation.resume(returning: already)
+                    return
+                }
+
+                let img = Self.extractKeyframeWithFFmpeg(urlString: urlString, headers: headers)
                 if let img {
-                    self.store(img, for: key)
+                    self.store(img, for: mediaKey)
                 }
                 continuation.resume(returning: img)
             }
         }
-        return extracted
     }
 
     private func store(_ image: UIImage, for mediaKey: String) {
@@ -150,7 +208,7 @@ final class VideoThumbnailCache: @unchecked Sendable {
         return cacheDir.appendingPathComponent("\(hex).jpg")
     }
 
-    // MARK: - Lightweight FFmpeg Single-Keyframe Extractor
+    // MARK: - Universal FFmpeg Keyframe Extractor (2-Stage Seek Fallback)
 
     private static func extractKeyframeWithFFmpeg(
         urlString: String,
@@ -163,10 +221,10 @@ final class VideoThumbnailCache: @unchecked Sendable {
             if fmtCtx != nil { avformat_close_input(&fmtCtx) }
         }
 
-        // Keep probe lightweight so NAS browsing stays fast and never saturates bandwidth
-        av_dict_set(&opts, "probesize", "524288", 0)
-        av_dict_set(&opts, "analyzeduration", "500000", 0)
-        av_dict_set(&opts, "rw_timeout", "4000000", 0) // 4 seconds
+        // Generous probe budget so MKVs with embedded fonts/covers, WMV/ASF, and MP4s with trailing moov all open cleanly
+        av_dict_set(&opts, "probesize", "4194304", 0)       // 4 MB
+        av_dict_set(&opts, "analyzeduration", "3000000", 0) // 3 seconds
+        av_dict_set(&opts, "rw_timeout", "8000000", 0)      // 8 seconds
         if !headers.isEmpty {
             let headerStr = headers.map { "\($0.key): \($0.value)\r\n" }.joined()
             av_dict_set(&opts, "headers", headerStr, 0)
@@ -184,8 +242,14 @@ final class VideoThumbnailCache: @unchecked Sendable {
             if let stream = fmt.pointee.streams[i],
                let par = stream.pointee.codecpar,
                par.pointee.codec_type == AVMEDIA_TYPE_VIDEO {
-                videoStreamIdx = Int32(i)
-                break
+                // Skip attached JPEG cover art streams if a real video stream exists
+                let isAttachedPic = (stream.pointee.disposition & AV_DISPOSITION_ATTACHED_PIC) != 0
+                if !isAttachedPic {
+                    videoStreamIdx = Int32(i)
+                    break
+                } else if videoStreamIdx < 0 {
+                    videoStreamIdx = Int32(i)
+                }
             }
         }
         guard videoStreamIdx >= 0,
@@ -201,20 +265,41 @@ final class VideoThumbnailCache: @unchecked Sendable {
 
         guard avcodec_parameters_to_context(ctx, codecPar) >= 0 else { return nil }
         ctx.pointee.thread_count = 2
-        ctx.pointee.skip_frame = AVDISCARD_NONKEY // Decode keyframes only for instant extraction
         guard avcodec_open2(ctx, decoder, nil) >= 0 else { return nil }
 
-        // Seek to ~10% (clamped to 10s–45s) to skip black title cards
+        // Stage 1: Try seeking to ~10% (5s–45s) to skip black intros
+        var didSeek = false
         if fmt.pointee.duration > 0 {
             let durSec = Double(fmt.pointee.duration) / Double(AV_TIME_BASE)
-            let seekSec = min(45.0, max(5.0, durSec * 0.10))
-            if durSec > 15.0 {
+            if durSec > 12.0 {
+                let seekSec = min(45.0, max(5.0, durSec * 0.10))
                 let targetTS = Int64(seekSec * Double(AV_TIME_BASE))
-                av_seek_frame(fmt, -1, targetTS, AVSEEK_FLAG_BACKWARD)
-                avcodec_flush_buffers(ctx)
+                if av_seek_frame(fmt, -1, targetTS, AVSEEK_FLAG_BACKWARD) >= 0 {
+                    avcodec_flush_buffers(ctx)
+                    didSeek = true
+                }
             }
         }
 
+        if let img = decodeFirstFrame(fmt: fmt, ctx: ctx, videoStreamIdx: videoStreamIdx) {
+            return img
+        }
+
+        // Stage 2 Fallback: If seeking failed or landed in an unindexed region (common in WMV/ASF/AVI),
+        // rewind to 0s and grab the very first decodable frame.
+        if didSeek {
+            av_seek_frame(fmt, -1, 0, AVSEEK_FLAG_BACKWARD)
+            avcodec_flush_buffers(ctx)
+            return decodeFirstFrame(fmt: fmt, ctx: ctx, videoStreamIdx: videoStreamIdx)
+        }
+        return nil
+    }
+
+    private static func decodeFirstFrame(
+        fmt: UnsafeMutablePointer<AVFormatContext>,
+        ctx: UnsafeMutablePointer<AVCodecContext>,
+        videoStreamIdx: Int32
+    ) -> UIImage? {
         var packet = av_packet_alloc()
         var frame = av_frame_alloc()
         guard let pkt = packet, let frm = frame else {
@@ -227,25 +312,35 @@ final class VideoThumbnailCache: @unchecked Sendable {
             av_frame_free(&frame)
         }
 
-        var decodedImage: UIImage? = nil
-        var packetsChecked = 0
-        let maxPackets = 240
+        var videoPackets = 0
+        var totalPackets = 0
+        let maxVideoPackets = 400
+        let maxTotalPackets = 3500
 
-        while packetsChecked < maxPackets, av_read_frame(fmt, pkt) >= 0 {
+        while videoPackets < maxVideoPackets, totalPackets < maxTotalPackets, av_read_frame(fmt, pkt) >= 0 {
             defer { av_packet_unref(pkt) }
+            totalPackets += 1
             if pkt.pointee.stream_index != videoStreamIdx { continue }
-            packetsChecked += 1
+            videoPackets += 1
 
             if avcodec_send_packet(ctx, pkt) >= 0 {
-                if avcodec_receive_frame(ctx, frm) == 0 {
-                    decodedImage = convertFrameToUIImage(frm)
-                    if decodedImage != nil {
-                        break
+                while avcodec_receive_frame(ctx, frm) == 0 {
+                    if let img = convertFrameToUIImage(frm) {
+                        return img
                     }
                 }
             }
         }
-        return decodedImage
+
+        // Flush decoder for very short clips
+        if avcodec_send_packet(ctx, nil) >= 0 {
+            while avcodec_receive_frame(ctx, frm) == 0 {
+                if let img = convertFrameToUIImage(frm) {
+                    return img
+                }
+            }
+        }
+        return nil
     }
 
     private static func convertFrameToUIImage(_ frame: UnsafeMutablePointer<AVFrame>) -> UIImage? {
