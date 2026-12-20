@@ -29,10 +29,11 @@
 - **AI 即時 2D → 3D 雙眼立體轉換**：透過 Apple 官方 FP16 Core ML 模型 `DepthAnythingV2SmallF16` 在 Neural Engine 即時運算，搭配 Metal GPU 逐像素合成左右眼畫面，免預先轉檔、開片即享 3D 效果，並可隨時一鍵切換 2D 原畫質／3D 立體模式與即時調整景深強度、焦點平面（出屏／入屏）及防閃爍平滑度。
 - **平面巨幕與弧形巨幕雙模式＋原生環境常駐**：兩種模式皆內建 visionOS 原生環境（月球、胡德山、優勝美地等），觀影時可直接轉動右上角 **Digital Crown 旋鈕** 自由調整沉浸度（0%–100%）。
 - **透明自適應播放視窗**：播放視窗採用全透明背景，開片或切換不同長寬比影片（16:9 / 2.39:1 寬銀幕 / 4:3 / 直式影片）時自動鎖定等比例視窗尺寸，四周預留安全操作邊距，可用手拖移至任意空間位置（含躺看天花板）並從四角等比例縮放。
-- **區域網路串流與自動搜尋（內建修補版 SMB2/3 + WebDAV）**：
+- **區域網路串流與自動搜尋（內建修補高速版 SMB2/3 + WebDAV）**：
   - 結合 **Bonjour（mDNS）** 與區網 `/24` 並行連接埠掃描，自動探索家中 NAS 與電腦。
-  - 內建修補版靜態函式庫 `Packages/SMBClient`（強化 `Connection` 與 `ByteReader` 封包長度邊界檢查，徹底消除斷線截斷封包造成的閃退）；SMB 支援**共享資料夾留空自動列舉磁碟**，透過本機 `127.0.0.1` HTTP/1.1 206 Partial Content **128 KB 首發＋1 MB 雙管線預讀代理**穩定串流高碼率藍光 Remux。
+  - 內建修補版靜態函式庫 `Packages/SMBClient`：啟用 **`SMB2_GLOBAL_CAP_LARGE_MTU`（單次讀取由 64 KB 提升至 1 MB）**、連往 NAS 之 **`TCP_NODELAY`**、**1 MB 接收緩衝**、**6 秒逾時自動重連**與 `Connection`/`ByteReader` 封包邊界防護；搭配本機 `127.0.0.1` HTTP/1.1 206 **長駐檔案句柄＋首尾元資料快取＋雙管線預讀代理**，高碼率 4K HDR10 藍光 Remux 亦能穩定流暢串流。
   - 自動記憶上次瀏覽的 NAS 伺服器與資料夾位置。
+- **即時除錯資訊列（效能與串流監控）**：播放控制介面內建獨立 1 Hz 即時除錯列（可一鍵顯示／隱藏），即時顯示 **網路吞吐量（MB/s）、緩衝秒數、引擎狀態（播放中／緩衝中）、CPU%、GPU 顯存與實際渲染 FPS、記憶體用量（MB）及解析度／色彩空間（SDR／HDR10·2020／HLG）**，方便隨時掌握播放與串流健康度。
 - **全格式影片靜態預覽縮圖與背景快取**：
   - 網路串流資料夾與觀看紀錄卡片皆顯示 **16:9 圓角靜態預覽圖**，採用 **RAM（`NSCache`）＋ App 本機磁碟（`Library/Caches/vpimp_thumbnails/`）** 雙層持久化快取，重開 App 後仍可秒開顯示。
   - 採用 **2 條復用 SMB 連線池 ＋ 首輪 512 KB 快速讀取 ＋ FFmpeg 並行快速解碼**，並在**播放影片時同步於背景低優先度預載同資料夾其餘影片縮圖**，看完影片回到清單即已全部出圖。
@@ -115,8 +116,9 @@ VPIMP/
     │   ├── LocalSmbStreamProxy.swift        # 本機 127.0.0.1 HTTP 206 1MB 雙管線預讀串流代理
     │   └── WebDavService.swift              # WebDAV PROPFIND XML 解析與 Basic Auth 下載
     ├── Player/
-    │   ├── MpvPlaybackEngine.swift          # libmpv 播放核心、關鍵影格瞬跳、WMV 流暢調校、色彩偵測與字型註冊
+    │   ├── MpvPlaybackEngine.swift          # libmpv 播放核心、MKV 快速開片、關鍵影格瞬跳、WMV 調校、渲染防掉喚醒與字型註冊
     │   ├── Native4KHardwareEngine.swift     # 實驗性 FFmpeg + VideoToolbox 原生 4K 硬解管線
+    │   ├── PerformanceMonitor.swift         # 1 Hz 即時除錯監控（SMB 網路流量、緩衝秒數、CPU%、GPU 顯存/FPS、記憶體）
     │   ├── SpatialPlayerViewModel.swift     # 全域狀態管理（@Observable）、自動字幕、字幕紀錄還原與歷史同步
     │   ├── SubtitleAutoLoader.swift         # 同資料夾模糊檔名比對、Big5/GB18030/UTF-16→UTF-8 轉碼快取
     │   └── VideoThumbnailCache.swift        # 2 連線復用 SMB 池、512KB 首讀、FFmpeg 縮圖擷取、磁碟快取與背景預載
@@ -190,8 +192,8 @@ VPIMP/
 - 由於 `libmpv` 在 visionOS 上未內建原生 SMBv3 協定，本專案在 App 內部建立了一個高效能 `127.0.0.1` **HTTP/1.1 206 Partial Content 本機代理伺服器**，將 `libmpv` 的 HTTP Range 請求無縫橋接至區網 NAS 的 SMB2/3 共享檔案。
 - 為解決傳統短連線代理造成的「開片慢、拉時間軸停頓、頻寬吃不滿」問題，代理層採用五項關鍵調度設計：
   1. **長駐復用 SMB 檔案句柄（`PersistentSmbFileHandle` Actor）**：每部影片只做**一次** TCP 連線、SMB2 協商、NTLM 登入、掛載共享與開檔；無論 `libmpv` 發出幾次檔頭／檔尾探測或快轉跳轉，都直接復用同一個已開啟的 `FileReader`，免除重複登入延遲。
-  2. **1 MB 底層接收緩衝＋`TCP_NODELAY`**：將內建修補版 `SMBClient` 的 `NWConnection.receive` 上限由 64 KB 提升至 **1 MB**（減少 16 倍系統接收呼叫），並於本機回環監聽器啟用 `TCP_NODELAY`，消除 Nagle 演算法造成的 40–200 ms 抖動。
-  3. **首塊 128 KB 快發 → 1 MB 雙管線並行預讀**：開片與快轉後第一筆只讀 128 KB 讓 `libmpv` 立即拿到關鍵影格出畫；後續自動切換為 1 MB 雙管線並行（發送第 N 塊給 `libmpv` 的同時，背景已向 NAS 預讀第 N+1 塊），充分吃滿區網頻寬。
+  2. **SMB2 Large MTU（1 MB）＋ 雙端 `TCP_NODELAY` ＋ 6 秒逾時自動重連**：於內建修補版 `SMBClient` 的 `Negotiate.swift` 明確宣告 `SMB2_GLOBAL_CAP_LARGE_MTU`（讓 NAS 開放 **1 MB** 單次讀取而非預設 64 KB），並於連往 NAS 的 `Connection.swift` 與本機回環代理同時啟用 `TCP_NODELAY`（消除 25–40 ms Nagle 延遲）、1 MB `NWConnection.receive` 接收緩衝及 6 秒讀取逾時自動重連，徹底突破 2.2 MB/s 瓶頸。
+  3. **首尾元資料記憶體快取 ＋ 漸進雙管線精確預讀**：代理內快取檔案前 256 KB（EBML/ftyp）與後 512 KB（Matroska Cues/moov）供 0 ms 命中；串流採 **64 KB → 256 KB → 1 MB** 漸進放大與 `readExact` 精確位元組補齊（發送第 N 塊給 `libmpv` 的同時背景預讀第 N+1 塊），避免短讀跳位失步並兼顧開片速度與高頻寬吞吐。
   4. **分級世代搶佔（Generation Preemption）**：`HEAD` 與 ≤ 2 MB 的短區間中繼資料探測**不中斷**既有播放串流；僅在新的長串流或拉時間軸跳轉時遞增 `activeGeneration`，讓舊串流立即讓路而不阻塞新位置讀取。
   5. **非阻塞指令＋頻寬禮讓**：`MpvPlaybackEngine` 全程以非阻塞 `mpv_command_async` 送出 `loadfile`／`seek`（搭配 `hr-seek=no`、`absolute+keyframes`、`cache-pause-initial=no`、`cache-pause-wait=0.15`），並於開片（4 秒）與快轉（2.5 秒）時自動通知 `VideoThumbnailCache.yieldForPlayback()` 暫停背景縮圖預載，將 100% NAS 頻寬留給影片載入。
 
