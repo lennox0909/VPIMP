@@ -83,6 +83,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     private var desiredAudioTrackId: Int?
     private var desiredSubtitleTrackId: Int?
     private var lastBurnInVisible: Bool?
+    private var maxRenderWidth: Double = 3840.0
+    private var maxRenderHeight: Double = 2160.0
 
     private let mpvQueue = DispatchQueue(label: "io.iina.vision.mpv.cmd", qos: .userInitiated)
     private let renderQueue = DispatchQueue(label: "io.iina.vision.mpv.render", qos: .userInteractive)
@@ -276,6 +278,21 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             guard let mpv = self.mpv else { return }
             var val = Double(rate)
             mpv_set_property(mpv, "speed", MPV_FORMAT_DOUBLE, &val)
+        }
+    }
+
+    /// Updates the maximum render resolution cap (e.g. 3840×2160 for native 4K UHD) live without restarting playback.
+    func setMaxRenderResolution(width: Int, height: Int) {
+        mpvQueue.async { [weak self] in
+            guard let self else { return }
+            let w = Double(max(640, width))
+            let h = Double(max(360, height))
+            if self.maxRenderWidth == w && self.maxRenderHeight == h { return }
+            self.maxRenderWidth = w
+            self.maxRenderHeight = h
+            if let mpv = self.mpv {
+                self.refreshVideoDimensions(handle: mpv)
+            }
         }
     }
 
@@ -675,9 +692,9 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             displayAspect = mpvAspect
         }
 
-        // Native 1080p Full HD render target matching the exact display aspect ratio
-        let maxW = 1920.0
-        let maxH = 1080.0
+        // Native up-to-4K UHD render target matching the exact display aspect ratio (1:1 for 4K sources)
+        let maxW = maxRenderWidth
+        let maxH = maxRenderHeight
         let baseH = Double(dh)
         let baseW = baseH * displayAspect
         let scale = min(1.0, min(maxW / baseW, maxH / baseH))
@@ -880,8 +897,9 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             kCVPixelBufferIOSurfacePropertiesKey: [:]
         ]
         var result: [SendablePixelBuffer] = []
-        // 5-buffer ring avoids lock contention between mpv render, RealityKit blit, and Core ML depth
-        for _ in 0..<5 {
+        // 3 buffers for 4K UHD (~99 MB) to keep RAM lean, 5 buffers for <= 2K to avoid lock contention
+        let ringCount = width > 2560 ? 3 : 5
+        for _ in 0..<ringCount {
             var pb: CVPixelBuffer?
             if CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb) == kCVReturnSuccess,
                let pb {

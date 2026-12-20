@@ -35,8 +35,33 @@ enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum PlaybackResolutionCap: String, CaseIterable, Identifiable, Codable {
+    case uhd4K = "4K 原畫"
+    case qhd2K = "2K"
+    case fhd1080p = "1080p"
+
+    var id: String { rawValue }
+
+    var maxWidth: Int {
+        switch self {
+        case .uhd4K: return 3840
+        case .qhd2K: return 2560
+        case .fhd1080p: return 1920
+        }
+    }
+
+    var maxHeight: Int {
+        switch self {
+        case .uhd4K: return 2160
+        case .qhd2K: return 1440
+        case .fhd1080p: return 1080
+        }
+    }
+}
+
 struct AIDepthSettings: Equatable, Codable {
     var isAIEnabled: Bool = true
+    var resolutionCap: PlaybackResolutionCap = .uhd4K
     var depthStrength: Float = 0.65       // 0.0 ... 1.0 (true binocular 3D relief)
     var convergence: Float = 0.42         // 0.0 ... 1.0 (zero-parallax depth plane)
     var temporalSmoothing: Float = 0.25   // 0.0 ... 0.90 (low-latency anti-flicker)
@@ -55,6 +80,7 @@ struct AIDepthSettings: Equatable, Codable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isAIEnabled = try c.decodeIfPresent(Bool.self, forKey: .isAIEnabled) ?? true
+        resolutionCap = try c.decodeIfPresent(PlaybackResolutionCap.self, forKey: .resolutionCap) ?? .uhd4K
         depthStrength = try c.decodeIfPresent(Float.self, forKey: .depthStrength) ?? 0.65
         convergence = try c.decodeIfPresent(Float.self, forKey: .convergence) ?? 0.42
         temporalSmoothing = try c.decodeIfPresent(Float.self, forKey: .temporalSmoothing) ?? 0.25

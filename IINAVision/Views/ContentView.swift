@@ -268,6 +268,14 @@ struct ContentView: View {
             HStack {
                 Label(viewModel.viewingMode.rawValue, systemImage: viewModel.viewingMode.systemImage)
                     .font(.headline)
+                if viewModel.renderPixelWidth >= 3000 {
+                    Text("4K UHD")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.purple.opacity(0.28), in: Capsule())
+                        .foregroundStyle(.purple)
+                }
                 if viewModel.videoColorProfile.transfer != .sdr {
                     Text(viewModel.videoColorProfile.displayLabel)
                         .font(.caption2.weight(.bold))
@@ -294,9 +302,25 @@ struct ContentView: View {
             }
 
             // Native visionOS Environment (Moon / Digital Crown) is always built-in
-            HStack(spacing: 24) {
+            HStack(spacing: 20) {
                 Toggle("AI 2D → 3D", isOn: $viewModel.aiSettings.isAIEnabled.animation(.easeInOut(duration: 0.2)))
                 Toggle("暗房調光", isOn: $viewModel.aiSettings.dimSurroundings)
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    Text("畫質上限")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("畫質上限", selection: Binding(
+                        get: { viewModel.aiSettings.resolutionCap },
+                        set: { viewModel.setResolutionCap($0) }
+                    )) {
+                        ForEach(PlaybackResolutionCap.allCases) { cap in
+                            Text(cap.rawValue).tag(cap)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                }
             }
             .toggleStyle(.switch)
 

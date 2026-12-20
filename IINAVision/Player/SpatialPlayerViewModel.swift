@@ -32,6 +32,8 @@ final class SpatialPlayerViewModel {
     var currentURL: URL?
     var videoTitle: String = "尚未載入影片"
     var videoAspectRatio: Float = 16.0 / 9.0
+    var renderPixelWidth: Int = 0
+    var renderPixelHeight: Int = 0
     var videoColorProfile = VideoColorProfile()
     var isPlaying: Bool = false
     var currentTimeSec: Double = 0.0
@@ -208,6 +210,8 @@ final class SpatialPlayerViewModel {
             onVideoSizeUpdate: { [weak self] w, h in
                 Task { @MainActor [weak self] in
                     guard let self, !self.usingHardware4KEngine, w > 0, h > 0 else { return }
+                    self.renderPixelWidth = w
+                    self.renderPixelHeight = h
                     self.videoAspectRatio = Float(w) / Float(h)
                 }
             },
@@ -506,6 +510,10 @@ final class SpatialPlayerViewModel {
         usingHardware4KEngine = false
         requestedImmersiveSync &+= 1
 
+        mpvEngine.setMaxRenderResolution(
+            width: aiSettings.resolutionCap.maxWidth,
+            height: aiSettings.resolutionCap.maxHeight
+        )
         mpvEngine.attachRealityKitMode()
         mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
     }
@@ -547,6 +555,12 @@ final class SpatialPlayerViewModel {
 
     func seekRelative(_ delta: Double) {
         seek(to: currentTimeSec + delta)
+    }
+
+    func setResolutionCap(_ cap: PlaybackResolutionCap) {
+        aiSettings.resolutionCap = cap
+        mpvEngine.setMaxRenderResolution(width: cap.maxWidth, height: cap.maxHeight)
+        persistCurrentState()
     }
 
     func setPlaybackRate(_ rate: Float) {
