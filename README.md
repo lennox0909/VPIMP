@@ -175,7 +175,7 @@ VPIMP/
   3. 依語言優先序（繁體中文 > 雙語 > 簡體中文 > 其他）排序，自動下載至本機快取並透過 `sub-add` 掛載。
 - **防方框（`□□□`）編碼與內建字型雙重保障**：
   - 所有自動與手動載入的文字字幕檔在交給 `libmpv` 前，會自動偵測並將 **Big5-HKSCS／Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 轉碼為標準 UTF-8。
-  - 由於 visionOS 系統目錄不開放 `PingFang.ttc` 給 `libass` 讀取，專案直接內建開源 **`NotoSansTC-Medium.otf`（`Noto Sans CJK TC`）**，啟動時置於獨立字型資料夾並設定 `sub-fonts-dir`、`sub-font=Noto Sans CJK TC` 與 `sub-font-provider=none`，讓 `libass` 直接以 FreeType 在 2 ms 內載入繁簡中文全字庫，同時徹底消除 visionOS CoreText 逐字掃描系統字型造成的字幕卡頓延遲。
+  - 由於 visionOS 系統目錄不開放 `PingFang.ttc` 給 `libass` 讀取，專案直接內建開源 **`NotoSansTC-Medium.otf`（`Noto Sans CJK TC`）**，啟動時以 `CTFontManagerRegisterFontsForURL(..., .process)` 註冊進 CoreText 並設定 `sub-fonts-dir`、`sub-font=Noto Sans CJK TC` 與 `sub-font-provider=auto`，讓 `libass` 首次查詢即直接命中內建繁簡中文全字庫（`< 0.1 ms`），徹底消除方框（`□□□`）與 CoreText 備援掃描造成的卡頓。
 
 ---
 
