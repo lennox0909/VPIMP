@@ -45,7 +45,6 @@ struct StereoScreenWindowView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
     @State private var screenEntity: ModelEntity?
-    @State private var subtitleEntity: ViewAttachmentEntity?
     @State private var pipeline = StereoFramePipeline()
     @State private var lastProxySize: Size3D = .zero
     @State private var builtMode: SpatialViewingMode = .aiStereo3D
@@ -66,7 +65,7 @@ struct StereoScreenWindowView: View {
             .frame(width: 1, height: 1)
 
             GeometryReader3D { proxy in
-                RealityView { content, attachments in
+                RealityView { content in
                     let initialMode = viewModel.viewingMode
                     let mesh = Self.buildUnitScreenMesh(mode: initialMode)
                     self.builtMode = initialMode
@@ -90,13 +89,6 @@ struct StereoScreenWindowView: View {
                     self.screenEntity = entity
                     self.lastProxySize = proxy.size
 
-                    // Dedicated 3D foreground subtitle plane floating in front (+Z) of the video screen
-                    if let subAtt = attachments.entity(for: "floating3DSubtitle") {
-                        Self.positionSubtitle(subAtt, screenFit: fit, settings: viewModel.aiSettings)
-                        content.add(subAtt)
-                        self.subtitleEntity = subAtt
-                    }
-
                     let pipe = pipeline
                     pipe.synthesizer.onStereoTexturesCreated = { [weak entity, weak pipe] leftRes, rightRes in
                         guard let pipe else { return }
@@ -119,7 +111,7 @@ struct StereoScreenWindowView: View {
                     viewModel.isStereoWindowOpen = true
                     viewModel.syncSubtitleRenderMode()
                     pipeline.start(viewModel: viewModel)
-                } update: { content, _ in
+                } update: { content in
                     _ = lastProxySize
                     let currentMode = viewModel.viewingMode
                     guard let entity = screenEntity else { return }
@@ -134,18 +126,6 @@ struct StereoScreenWindowView: View {
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
                     entity.scale = SIMD3<Float>(fit.width, fit.height, fit.width)
-                    if let subAtt = subtitleEntity {
-                        Self.positionSubtitle(subAtt, screenFit: fit, settings: viewModel.aiSettings)
-                    }
-                } attachments: {
-                    Attachment(id: "floating3DSubtitle") {
-                        Floating3DSubtitleView(
-                            text: viewModel.shouldUseFloating3DSubtitle ? viewModel.floatingSubtitleText : "",
-                            offsetX: $viewModel.aiSettings.subtitleOffsetX,
-                            offsetY: $viewModel.aiSettings.subtitleOffsetY,
-                            onDragEnded: { viewModel.persistCurrentState() }
-                        )
-                    }
                 }
                 .onChange(of: proxy.size) { _, newSize in
                     lastProxySize = newSize
@@ -159,12 +139,25 @@ struct StereoScreenWindowView: View {
                 .onChange(of: viewModel.viewingMode) { _, _ in
                     lastProxySize = proxy.size
                 }
-                .onChange(of: viewModel.aiSettings.subtitleOffsetX) { _, _ in
-                    lastProxySize = proxy.size
+            }
+
+            // Native visionOS foreground 3D subtitle layer: floats +60pt in FRONT of the video plane
+            // and supports direct gaze + finger pinch-and-drag repositioning anywhere on screen.
+            if viewModel.shouldUseFloating3DSubtitle, !viewModel.floatingSubtitleText.isEmpty {
+                GeometryReader { geo in
+                    Floating3DSubtitleView(
+                        text: viewModel.floatingSubtitleText,
+                        containerSize: geo.size,
+                        offsetX: $viewModel.aiSettings.subtitleOffsetX,
+                        offsetY: $viewModel.aiSettings.subtitleOffsetY,
+                        onDragEnded: { viewModel.persistCurrentState() }
+                    )
+                    .position(
+                        x: geo.size.width * (0.5 + CGFloat(viewModel.aiSettings.subtitleOffsetX)),
+                        y: geo.size.height * (0.5 - CGFloat(viewModel.aiSettings.subtitleOffsetY))
+                    )
                 }
-                .onChange(of: viewModel.aiSettings.subtitleOffsetY) { _, _ in
-                    lastProxySize = proxy.size
-                }
+                .offset(z: 60)
             }
         }
         .ignoresSafeArea()
@@ -215,21 +208,6 @@ struct StereoScreenWindowView: View {
 
     /// Video plane is inset inside the window so native move bar & corner resize handles are never covered.
     private static let chromeInsetFactor: Float = 0.90
-
-    /// Positions the 3D subtitle plane cleanly in FRONT (+Z = +0.06m) of the video screen so it always
-    /// floats in front of all 3D foreground objects, respecting the user's hand-dragged offset.
-    private static func positionSubtitle(
-        _ sub: Entity,
-        screenFit: (width: Float, height: Float),
-        settings: AIDepthSettings
-    ) {
-        let posX = settings.subtitleOffsetX * screenFit.width
-        let posY = settings.subtitleOffsetY * screenFit.height
-        // +0.06m forward toward the viewer ensures subtitles sit cleanly in front of all 3D stereo pop-out
-        sub.position = SIMD3<Float>(posX, posY, 0.06)
-        let scale = max(0.35, min(2.0, screenFit.width / 1.15))
-        sub.scale = SIMD3<Float>(repeating: scale)
-    }
 
     private static func fitSize(container: SIMD3<Float>, aspect: Float) -> (width: Float, height: Float) {
         let maxW = max(0.25, container.x * chromeInsetFactor)
@@ -297,10 +275,11 @@ struct StereoScreenWindowView: View {
     }
 }
 
-/// Crisp floating 3D foreground subtitle view positioned in front (+Z) of the stereo screen.
+/// Crisp floating 3D foreground subtitle view positioned +60pt in front (+Z) of the stereo screen.
 /// Supports direct gaze + finger pinch-and-drag to reposition anywhere on screen, and double-tap to reset.
 private struct Floating3DSubtitleView: View {
     let text: String
+    let containerSize: CGSize
     @Binding var offsetX: Float
     @Binding var offsetY: Float
     let onDragEnded: () -> Void
@@ -319,10 +298,12 @@ private struct Floating3DSubtitleView: View {
                 }
                 let baseX = dragStartX ?? offsetX
                 let baseY = dragStartY ?? offsetY
-                let dx = Float(value.translation.width) / 960.0
-                let dy = Float(-value.translation.height) / 540.0
-                offsetX = max(-0.45, min(0.45, baseX + dx))
-                offsetY = max(-0.48, min(0.45, baseY + dy))
+                let w = max(200.0, Float(containerSize.width))
+                let h = max(120.0, Float(containerSize.height))
+                let dx = Float(value.translation.width) / w
+                let dy = Float(-value.translation.height) / h
+                offsetX = max(-0.42, min(0.42, baseX + dx))
+                offsetY = max(-0.42, min(0.42, baseY + dy))
             }
             .onEnded { _ in
                 dragStartX = nil
@@ -333,35 +314,29 @@ private struct Floating3DSubtitleView: View {
     }
 
     var body: some View {
-        let bgColor: Color = isDragging ? Color.blue.opacity(0.45) : Color.black.opacity(0.62)
-        let borderColor: Color = isDragging ? Color.white.opacity(0.8) : Color.clear
+        let bgColor: Color = isDragging ? Color.blue.opacity(0.50) : Color.black.opacity(0.65)
+        let borderColor: Color = isDragging ? Color.white.opacity(0.85) : Color.clear
+        let fontSize = max(18, min(42, containerSize.width * 0.028))
 
-        Group {
-            if !text.isEmpty {
-                Text(text)
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 10)
-                    .background(bgColor, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(borderColor, lineWidth: 1.5)
-                    )
-                    .shadow(color: .black.opacity(0.9), radius: 5, y: 2)
-                    .hoverEffect(.highlight)
-                    .gesture(dragGesture)
-                    .onTapGesture(count: 2) {
-                        offsetX = 0.0
-                        offsetY = -0.36
-                        onDragEnded()
-                    }
-            } else {
-                Color.clear.frame(width: 1, height: 1)
+        Text(text)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .background(bgColor, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(borderColor, lineWidth: 1.5)
+            )
+            .shadow(color: .black.opacity(0.9), radius: 5, y: 2)
+            .frame(maxWidth: containerSize.width * 0.85)
+            .hoverEffect(.highlight)
+            .gesture(dragGesture)
+            .onTapGesture(count: 2) {
+                offsetX = 0.0
+                offsetY = -0.36
+                onDragEnded()
             }
-        }
-        .frame(width: 960, height: 200)
-        .allowsHitTesting(!text.isEmpty)
     }
 }

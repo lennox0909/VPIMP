@@ -249,14 +249,30 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    /// Controls whether libmpv burns subtitles into the 2D video pixels.
-    /// In 3D mode, text subtitles are hidden from 2D burn-in (`false`) and rendered on a floating 3D
-    /// foreground plane closer to the viewer so they never warp or get occluded behind 3D objects.
+    /// Controls whether libmpv burns text subtitles into the 2D video pixels.
+    /// IMPORTANT: We keep `sub-visibility = yes` so libmpv STILL decodes and emits `sub-text` events!
+    /// When `visible == false`, we make libmpv's burn-in completely transparent so our native 3D foreground
+    /// SwiftUI subtitle layer renders crisply in front (+Z) of the screen instead.
     func setBurnInSubtitlesVisible(_ visible: Bool) {
         mpvQueue.async { [weak self] in
             guard let self, let mpv = self.mpv else { return }
-            var flag: Int32 = visible ? 1 : 0
-            mpv_set_property(mpv, "sub-visibility", MPV_FORMAT_FLAG, &flag)
+            var vis: Int32 = 1
+            mpv_set_property(mpv, "sub-visibility", MPV_FORMAT_FLAG, &vis)
+            if visible {
+                mpv_set_property_string(mpv, "sub-ass-override", "no")
+                mpv_set_property_string(mpv, "sub-color", "#FFFFFFFF")
+                mpv_set_property_string(mpv, "sub-border-color", "#FF000000")
+                mpv_set_property_string(mpv, "sub-shadow-color", "#80000000")
+                mpv_set_property_string(mpv, "sub-back-color", "#00000000")
+                mpv_set_property_string(mpv, "sub-scale", "1.0")
+            } else {
+                mpv_set_property_string(mpv, "sub-ass-override", "strip")
+                mpv_set_property_string(mpv, "sub-color", "#00000000")
+                mpv_set_property_string(mpv, "sub-border-color", "#00000000")
+                mpv_set_property_string(mpv, "sub-shadow-color", "#00000000")
+                mpv_set_property_string(mpv, "sub-back-color", "#00000000")
+                mpv_set_property_string(mpv, "sub-scale", "0.001")
+            }
         }
     }
 
