@@ -167,6 +167,10 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
         for old in evicted {
             Task { await old.resetConnection() }
         }
+        // Pre-warm SMB login & open FileReader immediately in parallel with window/mpv startup
+        Task(priority: .userInitiated) {
+            _ = try? await newHandle.fileSize()
+        }
 
         let encodedName = fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "video.mp4"
         guard let url = URL(string: "http://127.0.0.1:\(listenPort)/stream/\(token)/\(encodedName)") else {
@@ -317,18 +321,23 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
                 return
             }
 
-            // Pipelined read-ahead (128 KB instant first chunk -> 1 MB steady chunks):
-            // fetches chunk N+1 from NAS while sending chunk N over 127.0.0.1 to libmpv in parallel.
-            let initialChunkSize: Int64 = 128 * 1024
-            let steadyChunkSize: Int64 = 1024 * 1024
-            var isFirstChunk = true
+            // Progressive ramp (64 KB -> 256 KB -> 1 MB) so MKV header probes never waste time reading 1 MB
+            // before seeking to Cues, while steady playback still pipelines full 1 MB chunks.
+            var chunkIndex = 0
             var nextOffset = UInt64(range.start)
             var remaining = contentLength
 
             func scheduleNextRead() -> Task<Data?, Error>? {
                 guard remaining > 0 else { return nil }
-                let targetSize = isFirstChunk ? initialChunkSize : steadyChunkSize
-                isFirstChunk = false
+                let targetSize: Int64
+                if chunkIndex == 0 {
+                    targetSize = 64 * 1024
+                } else if chunkIndex == 1 {
+                    targetSize = 256 * 1024
+                } else {
+                    targetSize = 1024 * 1024
+                }
+                chunkIndex += 1
                 let len = UInt32(min(targetSize, remaining))
                 let off = nextOffset
                 nextOffset += UInt64(len)

@@ -357,23 +357,27 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_set_option_string(handle, "cache", "yes")
         mpv_set_option_string(handle, "cache-on-disk", "no")
         mpv_set_option_string(handle, "cache-secs", "20")
-        mpv_set_option_string(handle, "cache-pause-initial", "yes")
-        mpv_set_option_string(handle, "cache-pause-wait", "0.6")
+        mpv_set_option_string(handle, "cache-pause-initial", "no")
+        mpv_set_option_string(handle, "cache-pause-wait", "0.25")
         mpv_set_option_string(handle, "demuxer-readahead-secs", "20")
         mpv_set_option_string(handle, "demuxer-max-bytes", "160MiB")
         mpv_set_option_string(handle, "demuxer-max-back-bytes", "32MiB")
+        // MKV fast-open options: skip end-of-file duration probes, ordered chapters, subtitle preroll,
+        // and heavy embedded font attachment extraction (we already bundle Noto Sans CJK TC).
+        mpv_set_option_string(handle, "ordered-chapters", "no")
+        mpv_set_option_string(handle, "demuxer-mkv-probe-video-duration", "no")
         mpv_set_option_string(handle, "demuxer-mkv-probe-start-time", "no")
         mpv_set_option_string(handle, "demuxer-mkv-subtitle-preroll", "no")
         mpv_set_option_string(handle, "demuxer-lavf-buffersize", "2097152")
-        mpv_set_option_string(handle, "demuxer-lavf-probesize", "5000000")
-        mpv_set_option_string(handle, "demuxer-lavf-analyzeduration", "2.0")
+        mpv_set_option_string(handle, "demuxer-lavf-probesize", "2097152")
+        mpv_set_option_string(handle, "demuxer-lavf-analyzeduration", "1.5")
         mpv_set_option_string(handle, "network-timeout", "20")
         mpv_set_option_string(handle, "hr-seek", "no")
         mpv_set_option_string(handle, "sub-auto", "fuzzy")
         mpv_set_option_string(handle, "subs-match-os-language", "yes")
         mpv_set_option_string(handle, "subs-fallback", "yes")
         mpv_set_option_string(handle, "sub-codepage", "auto")
-        mpv_set_option_string(handle, "embeddedfonts", "yes")
+        mpv_set_option_string(handle, "embeddedfonts", "no")
         if let fontsDir = Self.prepareBundledSubtitleFontsDir() {
             // Register NotoSansTC-Medium.otf directly into CoreText (.process scope) AND expose it via
             // sub-fonts-dir so libass's ass_coretext provider resolves "Noto Sans CJK TC" on the first
