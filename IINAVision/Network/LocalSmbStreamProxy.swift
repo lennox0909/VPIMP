@@ -11,6 +11,8 @@ private actor PersistentSmbFileHandle {
     private var client: SMBClient?
     private var reader: FileReader?
     private var cachedFileSize: Int64?
+    private var headCache: Data? // First 256 KB (EBML / ftyp header) served instantly from RAM
+    private var tailCache: (offset: UInt64, data: Data)? // Last 512 KB (MKV Cues / MP4 moov)
     private var activeGeneration: UInt64 = 0
 
     init(target: LocalSmbStreamProxy.Target) {
@@ -63,17 +65,52 @@ private actor PersistentSmbFileHandle {
 
     func read(offset: UInt64, length: UInt32, generation: UInt64?) async throws -> Data? {
         if let gen = generation, gen != activeGeneration { return nil }
+
+        // Instant RAM hit for repeated MKV/MP4 head (EBML/ftyp) or tail (Cues/moov) metadata probes
+        if let head = headCache, offset < UInt64(head.count) {
+            let start = Int(offset)
+            let end = min(head.count, start + Int(length))
+            if end > start {
+                return Data(head[start..<end])
+            }
+        }
+        if let tail = tailCache, offset >= tail.offset {
+            let relStart = Int(offset - tail.offset)
+            if relStart < tail.data.count {
+                let relEnd = min(tail.data.count, relStart + Int(length))
+                if relEnd > relStart {
+                    return Data(tail.data[relStart..<relEnd])
+                }
+            }
+        }
+
         do {
-            let (activeReader, _) = try await ensureOpened()
+            let (activeReader, totalSize) = try await ensureOpened()
             if let gen = generation, gen != activeGeneration { return nil }
-            return try await activeReader.read(offset: offset, length: length)
+            let chunk = try await activeReader.read(offset: offset, length: length)
+            cacheMetadataRegionIfApplicable(chunk: chunk, offset: offset, totalSize: totalSize)
+            return chunk
         } catch {
             // Connection dropped or timed out — reset once and retry cleanly
             await resetConnection()
             if let gen = generation, gen != activeGeneration { return nil }
-            let (reopenedReader, _) = try await ensureOpened()
+            let (reopenedReader, totalSize) = try await ensureOpened()
             if let gen = generation, gen != activeGeneration { return nil }
-            return try await reopenedReader.read(offset: offset, length: length)
+            let chunk = try await reopenedReader.read(offset: offset, length: length)
+            cacheMetadataRegionIfApplicable(chunk: chunk, offset: offset, totalSize: totalSize)
+            return chunk
+        }
+    }
+
+    private func cacheMetadataRegionIfApplicable(chunk: Data, offset: UInt64, totalSize: Int64) {
+        if offset == 0, headCache == nil, !chunk.isEmpty {
+            let cap = min(chunk.count, 256 * 1024)
+            headCache = Data(chunk.prefix(cap))
+        } else if totalSize > 512 * 1024,
+                  tailCache == nil,
+                  Int64(offset) >= totalSize - 512 * 1024,
+                  !chunk.isEmpty {
+            tailCache = (offset: offset, data: chunk)
         }
     }
 

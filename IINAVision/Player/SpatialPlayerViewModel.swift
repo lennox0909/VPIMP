@@ -461,9 +461,8 @@ final class SpatialPlayerViewModel {
         displayURL: URL,
         title: String
     ) {
-        VideoThumbnailCache.shared.yieldForPlayback(seconds: 4.0)
+        VideoThumbnailCache.shared.yieldForPlayback(seconds: 6.0)
         hw4kEngine.stop()
-        mpvEngine.stop()
 
         currentURL = displayURL
         videoTitle = title
