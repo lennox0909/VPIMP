@@ -121,10 +121,20 @@ struct WatchHistoryView: View {
                     }
 
                     let s = item.settings
+                    let subTag: String? = {
+                        if let title = s.subtitleTrackTitle, !title.isEmpty {
+                            return "字幕：\(title)"
+                        }
+                        if s.subtitleTrackId == 0 {
+                            return "字幕：關閉"
+                        }
+                        return nil
+                    }()
                     let tags: [String] = [
                         s.viewingMode.rawValue,
                         s.aiSettings.isAIEnabled ? "AI 景深 \(Int(s.aiSettings.depthStrength * 100))%" : "2D 模式",
-                        abs(s.playbackRate - 1.0) > 0.01 ? String(format: "%.2gx", s.playbackRate) : nil
+                        abs(s.playbackRate - 1.0) > 0.01 ? String(format: "%.2gx", s.playbackRate) : nil,
+                        subTag
                     ].compactMap { $0 }
 
                     Text(tags.joined(separator: " · "))

@@ -11,7 +11,12 @@ struct PerVideoPlaybackSettings: Codable, Equatable {
     var viewingMode: SpatialViewingMode = .aiStereo3D
     var aiSettings: AIDepthSettings = AIDepthSettings()
     var audioTrackId: Int? = nil
+    /// `nil` = never saved yet; `0` = explicitly turned OFF; `> 0` = selected track ID.
     var subtitleTrackId: Int? = nil
+    /// Title or filename of the selected subtitle track (for reliably restoring auto-loaded external subtitles).
+    var subtitleTrackTitle: String? = nil
+    /// Local path of a manually loaded external subtitle file (if any).
+    var externalSubtitlePath: String? = nil
 }
 
 struct WatchHistoryItem: Identifiable, Codable, Equatable {

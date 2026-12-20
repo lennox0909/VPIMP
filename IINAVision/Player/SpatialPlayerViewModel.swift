@@ -68,10 +68,13 @@ final class SpatialPlayerViewModel {
     private var activeRemotePath: String?
     private var activeNetworkServer: NetworkServer?
     private var activeLocalVideoURL: URL?
+    private var activeExternalSubtitlePath: String?
     private var subtitleAutoLoadTask: Task<Void, Never>?
 
     private var pendingAudioTrackId: Int?
     private var pendingSubtitleTrackId: Int?
+    private var pendingSubtitleTrackTitle: String?
+    private var pendingExternalSubtitlePath: String?
     private var lastSavedSec: Double = -10.0
     private var lastDepthFrameSerial: UInt64 = 0
 
@@ -215,14 +218,25 @@ final class SpatialPlayerViewModel {
                 Task { @MainActor [weak self] in
                     guard let self, !self.usingHardware4KEngine else { return }
                     self.mpvEngine.setRate(self.playbackRate)
-                    let hadSavedSub = self.pendingSubtitleTrackId != nil
+                    let hadSavedSub = self.pendingSubtitleTrackId != nil || self.pendingExternalSubtitlePath != nil
                     if let pendingAid = self.pendingAudioTrackId {
                         self.mpvEngine.selectAudioTrack(pendingAid)
                         self.pendingAudioTrackId = nil
                     }
-                    if let pendingSid = self.pendingSubtitleTrackId {
-                        self.mpvEngine.selectSubtitleTrack(pendingSid)
+                    if let extPath = self.pendingExternalSubtitlePath,
+                       FileManager.default.fileExists(atPath: extPath) {
+                        self.activeExternalSubtitlePath = extPath
+                        self.mpvEngine.addExternalSubtitle(path: extPath, select: true)
+                        self.pendingExternalSubtitlePath = nil
                         self.pendingSubtitleTrackId = nil
+                        self.pendingSubtitleTrackTitle = nil
+                    } else if let pendingSid = self.pendingSubtitleTrackId {
+                        // Immediately apply for embedded tracks or explicit OFF (0);
+                        // keep pendingSubtitleTrackId/Title so autoLoadMatchingSubtitles can also restore external tracks.
+                        self.mpvEngine.selectSubtitleTrack(pendingSid)
+                        if pendingSid == 0 {
+                            self.pendingSubtitleTrackTitle = nil
+                        }
                     }
                     self.syncSubtitleRenderMode()
                     self.autoLoadMatchingSubtitles(autoSelectFirst: !hadSavedSub)
@@ -387,6 +401,13 @@ final class SpatialPlayerViewModel {
 
     func persistCurrentState() {
         guard !activeMediaKey.isEmpty, currentURL != nil else { return }
+        let selectedSubTrack = selectedSubtitleTrackId > 0
+            ? subtitleTracks.first(where: { $0.id == selectedSubtitleTrackId })
+            : nil
+        let savedSubTitle: String? = selectedSubTrack.map { track in
+            let t = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? track.displayName : t
+        }
         let entry = WatchHistoryItem(
             mediaKey: activeMediaKey,
             title: videoTitle,
@@ -404,7 +425,9 @@ final class SpatialPlayerViewModel {
                 viewingMode: viewingMode,
                 aiSettings: aiSettings,
                 audioTrackId: selectedAudioTrackId > 0 ? selectedAudioTrackId : nil,
-                subtitleTrackId: selectedSubtitleTrackId > 0 ? selectedSubtitleTrackId : nil
+                subtitleTrackId: selectedSubtitleTrackId,
+                subtitleTrackTitle: savedSubTitle,
+                externalSubtitlePath: selectedSubtitleTrackId > 0 ? activeExternalSubtitlePath : nil
             )
         )
         historyItems = WatchHistoryStore.upsert(entry)
@@ -425,6 +448,7 @@ final class SpatialPlayerViewModel {
         subtitleTracks = []
         selectedAudioTrackId = 0
         selectedSubtitleTrackId = 0
+        activeExternalSubtitlePath = nil
         activeSubtitle = nil
         durationSec = 0
         lastSavedSec = -10.0
@@ -439,6 +463,8 @@ final class SpatialPlayerViewModel {
             aiSettings = saved.settings.aiSettings
             pendingAudioTrackId = saved.settings.audioTrackId
             pendingSubtitleTrackId = saved.settings.subtitleTrackId
+            pendingSubtitleTrackTitle = saved.settings.subtitleTrackTitle
+            pendingExternalSubtitlePath = saved.settings.externalSubtitlePath
             if viewingMode != saved.settings.viewingMode {
                 viewingMode = saved.settings.viewingMode
             }
@@ -448,6 +474,8 @@ final class SpatialPlayerViewModel {
         } else {
             pendingAudioTrackId = nil
             pendingSubtitleTrackId = nil
+            pendingSubtitleTrackTitle = nil
+            pendingExternalSubtitlePath = nil
         }
 
         currentTimeSec = resumeSec
@@ -520,8 +548,11 @@ final class SpatialPlayerViewModel {
 
     func selectSubtitleTrack(_ id: Int) {
         selectedSubtitleTrackId = id
+        pendingSubtitleTrackId = nil
+        pendingSubtitleTrackTitle = nil
         if id <= 0 {
             floatingSubtitleText = ""
+            activeExternalSubtitlePath = nil
         }
         if usingHardware4KEngine {
             hw4kEngine.selectSubtitleTrack(id)
@@ -549,8 +580,12 @@ final class SpatialPlayerViewModel {
             if accessed { url.stopAccessingSecurityScopedResource() }
         }
         let stagedURL = SubtitleAutoLoader.stageNormalizedSubtitle(from: url)
+        activeExternalSubtitlePath = stagedURL.path
+        pendingSubtitleTrackId = nil
+        pendingSubtitleTrackTitle = nil
         mpvEngine.addExternalSubtitle(path: stagedURL.path, select: true)
         showBanner("已載入外掛字幕：\(url.lastPathComponent)")
+        persistCurrentState()
     }
 
     private func autoLoadMatchingSubtitles(autoSelectFirst: Bool) {
@@ -574,10 +609,30 @@ final class SpatialPlayerViewModel {
             guard !Task.isCancelled, !matchedURLs.isEmpty else { return }
             await MainActor.run { [weak self] in
                 guard let self else { return }
+                let savedTitle = self.pendingSubtitleTrackTitle?.lowercased()
+                let savedSid = self.pendingSubtitleTrackId
+                var matchedSavedExternal = false
+
                 for (index, subURL) in matchedURLs.enumerated() {
-                    let shouldSelect = autoSelectFirst && index == 0
+                    let subFileName = subURL.lastPathComponent.lowercased()
+                    let isSavedMatch: Bool = {
+                        guard let savedTitle, !savedTitle.isEmpty, savedSid != 0 else { return false }
+                        return subFileName == savedTitle || subFileName.contains(savedTitle) || savedTitle.contains(subFileName)
+                    }()
+                    let shouldSelect = isSavedMatch || (autoSelectFirst && index == 0)
+                    if isSavedMatch {
+                        matchedSavedExternal = true
+                    }
                     self.mpvEngine.addExternalSubtitle(path: subURL.path, select: shouldSelect)
                 }
+
+                // If user saved a specific track ID (including 0 = OFF) and it wasn't matched by filename above,
+                // re-apply it now after all external tracks have been added.
+                if !matchedSavedExternal, let savedSid {
+                    self.mpvEngine.selectSubtitleTrack(savedSid)
+                }
+                self.pendingSubtitleTrackId = nil
+                self.pendingSubtitleTrackTitle = nil
                 self.syncSubtitleRenderMode()
                 self.showBanner("已自動載入 \(matchedURLs.count) 個同資料夾字幕檔")
             }
