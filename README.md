@@ -15,6 +15,7 @@
   - [3. Metal GPU 逐像素雙眼立體合成與色彩管理（Stereo DIBR + SDR/HDR）](#3-metal-gpu-逐像素雙眼立體合成與色彩管理stereo-dibr--sdrhdr)
   - [4. RealityKit 左右眼獨立渲染（CameraIndexSwitch）](#4-realitykit-左右眼獨立渲染cameraindexswitch)
   - [5. 同資料夾模糊檔名字幕自動比對、多編碼轉 UTF-8 與 CJK 字型備援](#5-同資料夾模糊檔名字幕自動比對多編碼轉-utf-8-與-cjk-字型備援)
+  - [6. 區網 SMB 高速串流代理與極速跳轉流程（LocalSmbStreamProxy）](#6-區網-smb-高速串流代理與極速跳轉流程localsmbstreamproxy)
 - [環境需求與建置方式](#環境需求與建置方式)
 - [使用指南](#使用指南)
 - [常見問題與排錯](#常見問題與排錯)
@@ -54,7 +55,7 @@ flowchart TD
     end
 
     subgraph Proxy["串流與字幕前置層"]
-        HTTPProxy["LocalSmbStreamProxy<br/>127.0.0.1 HTTP 206 · 1MB 雙管線預讀"]
+        HTTPProxy["LocalSmbStreamProxy (TCP_NODELAY)<br/>127.0.0.1 HTTP 206 · 長駐 SMB 句柄 · 128KB 首發→1MB 雙管線"]
         SubLoader["SubtitleAutoLoader<br/>同資料夾模糊檔名比對 + Big5/GB18030/UTF-16→UTF-8"]
     end
 
@@ -183,6 +184,61 @@ VPIMP/
 - **防方框（`□□□`）編碼與內建字型雙重保障**：
   - 所有自動與手動載入的文字字幕檔在交給 `libmpv` 前，會自動偵測並將 **Big5-HKSCS／Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 轉碼為標準 UTF-8。
   - 由於 visionOS 系統目錄不開放 `PingFang.ttc` 給 `libass` 讀取，專案直接內建開源 **`NotoSansTC-Medium.otf`（`Noto Sans CJK TC`）**，啟動時以 `CTFontManagerRegisterFontsForURL(..., .process)` 註冊進 CoreText 並設定 `sub-fonts-dir`、`sub-font=Noto Sans CJK TC` 與 `sub-font-provider=auto`，讓 `libass` 首次查詢即直接命中內建繁簡中文全字庫（`< 0.1 ms`），徹底消除方框（`□□□`）與 CoreText 備援掃描造成的卡頓。
+
+### 6. 區網 SMB 高速串流代理與極速跳轉流程（LocalSmbStreamProxy）
+- 檔案：`IINAVision/Network/LocalSmbStreamProxy.swift`、`Packages/SMBClient/Sources/SMBClient/Connection.swift`、`IINAVision/Player/MpvPlaybackEngine.swift`
+- 由於 `libmpv` 在 visionOS 上未內建原生 SMBv3 協定，本專案在 App 內部建立了一個高效能 `127.0.0.1` **HTTP/1.1 206 Partial Content 本機代理伺服器**，將 `libmpv` 的 HTTP Range 請求無縫橋接至區網 NAS 的 SMB2/3 共享檔案。
+- 為解決傳統短連線代理造成的「開片慢、拉時間軸停頓、頻寬吃不滿」問題，代理層採用五項關鍵調度設計：
+  1. **長駐復用 SMB 檔案句柄（`PersistentSmbFileHandle` Actor）**：每部影片只做**一次** TCP 連線、SMB2 協商、NTLM 登入、掛載共享與開檔；無論 `libmpv` 發出幾次檔頭／檔尾探測或快轉跳轉，都直接復用同一個已開啟的 `FileReader`，免除重複登入延遲。
+  2. **1 MB 底層接收緩衝＋`TCP_NODELAY`**：將內建修補版 `SMBClient` 的 `NWConnection.receive` 上限由 64 KB 提升至 **1 MB**（減少 16 倍系統接收呼叫），並於本機回環監聽器啟用 `TCP_NODELAY`，消除 Nagle 演算法造成的 40–200 ms 抖動。
+  3. **首塊 128 KB 快發 → 1 MB 雙管線並行預讀**：開片與快轉後第一筆只讀 128 KB 讓 `libmpv` 立即拿到關鍵影格出畫；後續自動切換為 1 MB 雙管線並行（發送第 N 塊給 `libmpv` 的同時，背景已向 NAS 預讀第 N+1 塊），充分吃滿區網頻寬。
+  4. **分級世代搶佔（Generation Preemption）**：`HEAD` 與 ≤ 2 MB 的短區間中繼資料探測**不中斷**既有播放串流；僅在新的長串流或拉時間軸跳轉時遞增 `activeGeneration`，讓舊串流立即讓路而不阻塞新位置讀取。
+  5. **非阻塞指令＋頻寬禮讓**：`MpvPlaybackEngine` 全程以非阻塞 `mpv_command_async` 送出 `loadfile`／`seek`（搭配 `hr-seek=no`、`absolute+keyframes`、`cache-pause-initial=no`、`cache-pause-wait=0.15`），並於開片（4 秒）與快轉（2.5 秒）時自動通知 `VideoThumbnailCache.yieldForPlayback()` 暫停背景縮圖預載，將 100% NAS 頻寬留給影片載入。
+
+```mermaid
+sequenceDiagram
+    participant UI as 控制介面 / 滑桿
+    participant MPV as MpvPlaybackEngine (libmpv)
+    participant Proxy as LocalSmbStreamProxy (127.0.0.1 · TCP_NODELAY)
+    participant Handle as PersistentSmbFileHandle (Actor)
+    participant NAS as 區網 NAS (SMB2/3 · 1MB 接收緩衝)
+    participant Thumb as VideoThumbnailCache (背景縮圖)
+
+    Note over UI,Thumb: 階段一：開片載入（僅登入 SMB 一次）
+    UI->>Thumb: yieldForPlayback(4.0s) 禮讓 NAS 頻寬
+    UI->>Proxy: registerStream(server, remotePath)
+    Proxy-->>UI: http://127.0.0.1:PORT/stream/{token}/movie.mkv
+    UI->>MPV: mpv_command_async("loadfile", proxyURL)
+
+    MPV->>Proxy: GET Range: bytes=0- (開啟長串流 · gen = 1)
+    Proxy->>Handle: ensureOpened()
+    Handle->>NAS: TCP + SMB2 Negotiate + NTLM Login + Open FileReader (僅此一次)
+    NAS-->>Handle: FileReader + fileSize (快取檔案大小)
+    Proxy-->>MPV: HTTP 206 Partial Content
+    Handle->>NAS: 首塊 128 KB 快速讀取
+    NAS-->>Handle: 128 KB (含檔頭與首幀)
+    Handle-->>Proxy: 回傳首塊
+    Proxy-->>MPV: 立即送出首塊 (cache-pause-initial=no 瞬間出畫)
+
+    Note over MPV,NAS: 階段二：雙管線並行預讀（邊送 N、邊向 NAS 預讀 N+1）
+    par 送出第 N 塊給 libmpv
+        Proxy-->>MPV: sendData(Chunk N, 1 MB)
+    and 並行向 NAS 預讀第 N+1 塊
+        Handle->>NAS: FileReader.read(Chunk N+1, 1 MB)
+        NAS-->>Handle: 1 MB (單次 1 MB NWConnection.receive)
+    end
+
+    Note over UI,NAS: 階段三：使用者拉動時間軸快轉 10 分鐘（放手送出單次跳轉）
+    UI->>Thumb: yieldForPlayback(2.5s)
+    UI->>MPV: mpv_command_async("seek", targetSec, "absolute+keyframes")
+    MPV->>Proxy: GET Range: bytes={newOffset}- (新長串流 · gen = 2)
+    Proxy->>Handle: beginNewRequest() -> activeGeneration = 2 (舊 gen=1 立即退出)
+    Note right of Handle: 免重新登入／免重開檔，直接沿用現有 FileReader
+    Handle->>NAS: 單筆 SMB READ(newOffset, 128 KB)
+    NAS-->>Handle: 128 KB (目標關鍵影格)
+    Handle-->>Proxy: 回傳首塊
+    Proxy-->>MPV: HTTP 206 + 128 KB (cache-pause-wait=0.15s 迅速恢復播放)
+```
 
 ---
 
