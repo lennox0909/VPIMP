@@ -61,18 +61,18 @@ private actor PersistentSmbFileHandle {
         return size
     }
 
-    func read(offset: UInt64, length: UInt32, generation: UInt64) async throws -> Data? {
-        guard generation == activeGeneration else { return nil }
+    func read(offset: UInt64, length: UInt32, generation: UInt64?) async throws -> Data? {
+        if let gen = generation, gen != activeGeneration { return nil }
         do {
             let (activeReader, _) = try await ensureOpened()
-            guard generation == activeGeneration else { return nil }
+            if let gen = generation, gen != activeGeneration { return nil }
             return try await activeReader.read(offset: offset, length: length)
         } catch {
             // Connection dropped or timed out — reset once and retry cleanly
             await resetConnection()
-            guard generation == activeGeneration else { return nil }
+            if let gen = generation, gen != activeGeneration { return nil }
             let (reopenedReader, _) = try await ensureOpened()
-            guard generation == activeGeneration else { return nil }
+            if let gen = generation, gen != activeGeneration { return nil }
             return try await reopenedReader.read(offset: offset, length: length)
         }
     }
@@ -245,21 +245,19 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
             return
         }
 
-        // Preempt any stale previous HTTP stream immediately so seeks never wait behind old reads
-        let myGen = await handle.beginNewRequest()
-
         do {
             let fileSize = try await handle.fileSize()
-            guard await handle.isCurrent(myGen) else {
-                connection.cancel()
-                return
-            }
             guard let range = parseRange(rangeHeader, totalSize: fileSize) else {
                 await sendSimpleResponse(connection, status: "416 Range Not Satisfiable")
                 return
             }
 
             let contentLength = max(0, range.end - range.start + 1)
+            // Only preempt an existing open-ended playback stream for another open-ended stream/seek;
+            // never kill an active stream when libmpv sends a HEAD or short bounded metadata probe.
+            let isStreamingRequest = method != "HEAD" && contentLength > 2 * 1024 * 1024
+            let myGen: UInt64? = isStreamingRequest ? await handle.beginNewRequest() : nil
+
             let statusLine = range.isPartial ? "HTTP/1.1 206 Partial Content" : "HTTP/1.1 200 OK"
             let mime = mimeType(for: handle.target.fileName)
 
@@ -282,26 +280,35 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
                 return
             }
 
-            // Fast first-byte ramp (128 KB -> 512 KB) over the already-open persistent SMB FileReader
+            // Pipelined read-ahead (128 KB instant first chunk -> 1 MB steady chunks):
+            // fetches chunk N+1 from NAS while sending chunk N over 127.0.0.1 to libmpv in parallel.
             let initialChunkSize: Int64 = 128 * 1024
-            let steadyChunkSize: Int64 = 512 * 1024
+            let steadyChunkSize: Int64 = 1024 * 1024
             var isFirstChunk = true
-            var offset = UInt64(range.start)
+            var nextOffset = UInt64(range.start)
             var remaining = contentLength
 
-            while remaining > 0 {
+            func scheduleNextRead() -> Task<Data?, Error>? {
+                guard remaining > 0 else { return nil }
                 let targetSize = isFirstChunk ? initialChunkSize : steadyChunkSize
                 isFirstChunk = false
                 let len = UInt32(min(targetSize, remaining))
+                let off = nextOffset
+                nextOffset += UInt64(len)
+                remaining -= Int64(len)
+                return Task(priority: .userInitiated) {
+                    try await handle.read(offset: off, length: len, generation: myGen)
+                }
+            }
 
-                guard let chunk = try await handle.read(offset: offset, length: len, generation: myGen),
-                      !chunk.isEmpty else {
+            var inflight = scheduleNextRead()
+            while let currentTask = inflight {
+                guard let chunk = try await currentTask.value, !chunk.isEmpty else {
                     break
                 }
-                offset += UInt64(chunk.count)
-                remaining -= Int64(chunk.count)
-
+                inflight = scheduleNextRead()
                 if !(await sendData(connection, chunk)) {
+                    inflight?.cancel()
                     break
                 }
             }

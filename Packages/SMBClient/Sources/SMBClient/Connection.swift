@@ -119,7 +119,7 @@ public class Connection {
 
   private func receive(completion: @escaping (Result<Data, Error>) -> Void) {
     let minimumIncompleteLength = 4
-    let maximumLength = 65536
+    let maximumLength = 1_048_576
 
     connection.receive(
       minimumIncompleteLength: minimumIncompleteLength,
@@ -233,7 +233,7 @@ public class Connection {
 
   private func receive(upTo byteCount: Int, completion: @escaping (Result<(), Error>) -> Void) {
     let minimumIncompleteLength = 1
-    let maximumLength = 65536
+    let maximumLength = 1_048_576
 
     if self.buffer.count < byteCount {
       self.connection.receive(minimumIncompleteLength: minimumIncompleteLength, maximumLength: maximumLength) { (data, _, isComplete, error) in

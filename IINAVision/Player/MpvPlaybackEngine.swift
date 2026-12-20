@@ -355,12 +355,14 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_set_option_string(handle, "audio-channels", "auto-safe")
         mpv_set_option_string(handle, "keep-open", "yes")
         mpv_set_option_string(handle, "cache", "yes")
+        mpv_set_option_string(handle, "cache-on-disk", "no")
         mpv_set_option_string(handle, "cache-secs", "15")
         mpv_set_option_string(handle, "cache-pause-initial", "no")
         mpv_set_option_string(handle, "cache-pause-wait", "0.15")
         mpv_set_option_string(handle, "demuxer-readahead-secs", "12")
         mpv_set_option_string(handle, "demuxer-max-bytes", "96MiB")
         mpv_set_option_string(handle, "demuxer-max-back-bytes", "24MiB")
+        mpv_set_option_string(handle, "demuxer-lavf-buffersize", "1048576")
         mpv_set_option_string(handle, "demuxer-lavf-probesize", "1048576")
         mpv_set_option_string(handle, "demuxer-lavf-analyzeduration", "1.0")
         mpv_set_option_string(handle, "network-timeout", "20")
@@ -788,7 +790,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
         var constPtrs: [UnsafePointer<CChar>?] = cStrings.map { $0.map { UnsafePointer($0) } }
         constPtrs.withUnsafeMutableBufferPointer { buf in
-            _ = mpv_command(mpv, buf.baseAddress)
+            // Non-blocking async command so loadfile / seek never stalls mpvQueue or event draining
+            _ = mpv_command_async(mpv, 0, buf.baseAddress)
         }
     }
 
