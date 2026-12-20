@@ -12,10 +12,9 @@
 - [核心演算法詳解](#核心演算法詳解)
   - [1. AI 單目深度估計（Depth Anything V2）](#1-ai-單目深度估計depth-anything-v2)
   - [2. 穩健正規化與切鏡偵測（Scene-Cut Snap）](#2-穩健正規化與切鏡偵測scene-cut-snap)
-  - [3. Metal GPU 逐像素雙眼立體合成（Stereo DIBR）](#3-metal-gpu-逐像素雙眼立體合成stereo-dibr)
+  - [3. Metal GPU 逐像素雙眼立體合成與色彩管理（Stereo DIBR + SDR/HDR）](#3-metal-gpu-逐像素雙眼立體合成與色彩管理stereo-dibr--sdrhdr)
   - [4. RealityKit 左右眼獨立渲染（CameraIndexSwitch）](#4-realitykit-左右眼獨立渲染cameraindexswitch)
-  - [5. 3D 前景懸浮字幕圖層](#5-3d-前景懸浮字幕圖層)
-  - [6. 同資料夾模糊檔名字幕自動比對](#6-同資料夾模糊檔名字幕自動比對)
+  - [5. 同資料夾模糊檔名字幕自動比對、多編碼轉 UTF-8 與 CJK 字型備援](#5-同資料夾模糊檔名字幕自動比對多編碼轉-utf-8-與-cjk-字型備援)
 - [環境需求與建置方式](#環境需求與建置方式)
 - [使用指南](#使用指南)
 - [常見問題與排錯](#常見問題與排錯)
@@ -33,7 +32,8 @@
   - SMB 支援**共享資料夾留空自動列舉磁碟**，透過本機 `127.0.0.1` HTTP/1.1 206 Partial Content **1 MB 雙管線預讀代理**穩定串流高碼率藍光 Remux。
   - 自動記憶上次瀏覽的 NAS 伺服器與資料夾位置。
 - **我的最愛（磁碟／資料夾星號收藏）**：瀏覽網路串流時可將任何共享磁碟或深層資料夾打星號加入「我的最愛」，一鍵直達。
-- **智慧字幕載入與 3D 前景懸浮**：自動掃描同資料夾（本機／SMB／WebDAV）與影片檔名重疊的字幕檔並優先載入繁中／雙語字幕；3D 播放時文字字幕獨立渲染於銀幕正前方（`+Z`），永遠浮在最前面、零扭曲、零深度衝突。
+- **智慧字幕載入、多編碼自動轉 UTF-8 與 CJK 字型防方框**：自動掃描同資料夾（本機／SMB／WebDAV）與影片檔名重疊的字幕檔並優先載入繁中／雙語字幕；自動將 **Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 字幕轉碼為標準 UTF-8，並指定 visionOS 內建 `PingFang TC` 作為 `libass` 備援字型，徹底解決中文變方框（`□□□`）問題；字幕由 `libmpv`/`libass` 原生零位移渲染，確保高流暢度與完整相容 ASS 特效及藍光 PGS。
+- **GPU 色彩管理（SDR / HDR10 PQ / HLG / BT.2020）**：在 Metal GPU 計算著色器內即時完成 sRGB→Linear 轉換、HDR10（SMPTE ST 2084 PQ）與 HLG 柔和色調映射及 BT.2020 廣色域矩陣轉換，消除 RealityKit 畫面偏白蒼白現象，同時維持 32-bit `rgba8Unorm` 高頻寬效率。
 - **完整觀看紀錄與獨立設定記憶**：自動記憶每部本機與 NAS 影片的播放進度、倍速、音軌、字幕軌、銀幕造型與所有 AI 3D 參數。
 
 ---
@@ -51,22 +51,21 @@ flowchart TD
 
     subgraph Proxy["串流與字幕前置層"]
         HTTPProxy["LocalSmbStreamProxy<br/>127.0.0.1 HTTP 206 · 1MB 雙管線預讀"]
-        SubLoader["SubtitleAutoLoader<br/>同資料夾模糊檔名比對與快取"]
+        SubLoader["SubtitleAutoLoader<br/>同資料夾模糊檔名比對 + Big5/GB18030/UTF-16→UTF-8"]
     end
 
     subgraph Core["播放與解碼核心"]
-        MPV["MpvPlaybackEngine (MPVKit / libmpv)<br/>VideoToolbox 硬解 · AudioUnit 音訊<br/>5 組 IOSurface CVPixelBuffer 環形緩衝"]
+        MPV["MpvPlaybackEngine (MPVKit / libmpv)<br/>VideoToolbox 硬解 · ARM NEON fast-bilinear (sws-allow-zimg=no)<br/>PingFang TC 原生 libass 字幕 · 5 組 IOSurface 環形緩衝"]
     end
 
     subgraph AI["AI 深度與立體合成管線"]
         ANE["AIDepthEstimator (Apple Neural Engine)<br/>DepthAnythingV2SmallF16 (518×392 FP16)<br/>12 Hz 非同步推論 + 5%-95% 分位數 + 切鏡偵測"]
-        Metal["StereoDIBRSynthesizer (Metal GPU Compute)<br/>Kernel 1: 5點平滑 + S曲線 + GPU EMA<br/>Kernel 2: 3次連續不動點視差合成 (L/R Eye)"]
+        Metal["StereoDIBRSynthesizer (Metal GPU Compute)<br/>Kernel 1: 5點平滑 + S曲線 + GPU EMA<br/>Kernel 2: 3次連續不動點視差合成 + SDR/PQ/HLG/BT.2020 色彩管理"]
     end
 
     subgraph Render["visionOS 空間呈現層 (WindowGroup)"]
         Shader["StereoCinemaMaterial.reality<br/>CameraIndexSwitch (左眼 / 右眼獨立材質)"]
         Screen["StereoScreenWindowView (RealityView)<br/>平面巨幕 / 弧形巨幕 · 全透明等比鎖定視窗<br/>原生系統環境 (月球 + Digital Crown 旋鈕)"]
-        Sub3D["Floating3DSubtitleView (Attachment)<br/>z = +0.045m 獨立前景 3D 懸浮字幕層"]
     end
 
     SMB --> HTTPProxy --> MPV
@@ -80,9 +79,8 @@ flowchart TD
 
     MPV -->|"IOSurface CVPixelBuffer"| Metal
     MPV -->|"12 Hz 影格取樣"| ANE
-    MPV -->|"sub-text 即時字幕"| Sub3D
     ANE -->|"518×392 DepthMapFrame"| Metal
-    Metal -->|"Left / Right LowLevelTexture"| Shader --> Screen
+    Metal -->|"Left / Right LowLevelTexture (32-bit rgba8Unorm)"| Shader --> Screen
 ```
 
 ---
@@ -110,16 +108,16 @@ VPIMP/
     │   ├── LocalSmbStreamProxy.swift        # 本機 127.0.0.1 HTTP 206 1MB 雙管線預讀串流代理
     │   └── WebDavService.swift              # WebDAV PROPFIND XML 解析與 Basic Auth 下載
     ├── Player/
-    │   ├── MpvPlaybackEngine.swift          # libmpv 播放核心、音軌／字幕軌管理、sub-text 監聽
+    │   ├── MpvPlaybackEngine.swift          # libmpv 播放核心、音軌／字幕軌管理、色彩偵測與高速渲染設定
     │   ├── Native4KHardwareEngine.swift     # 實驗性 FFmpeg + VideoToolbox 原生 4K 硬解管線
     │   ├── SpatialPlayerViewModel.swift     # 全域狀態管理（@Observable）、自動字幕與歷史同步
-    │   └── SubtitleAutoLoader.swift         # 同資料夾模糊檔名比對與自動快取載入器
+    │   └── SubtitleAutoLoader.swift         # 同資料夾模糊檔名比對、Big5/GB18030/UTF-16→UTF-8 轉碼快取
     ├── Spatial/
-    │   ├── StereoDIBRSynthesizer.swift      # Metal GPU 雙核計算著色器（深度平滑 + 左右眼 DIBR 合成）
+    │   ├── StereoDIBRSynthesizer.swift      # Metal GPU 雙核計算著色器（深度平滑 + 左右眼 DIBR + SDR/HDR 色彩管理）
     │   └── SpatialCinemaMeshBuilder.swift   # 空間銀幕幾何建立器
     ├── Views/
     │   ├── ContentView.swift                # 左側導覽列（播放器／網路串流／我的最愛／觀看紀錄）與自適應主控面板
-    │   ├── StereoScreenWindowView.swift     # 全透明等比例 3D 播放視窗、弧形／平面切換與 3D 懸浮字幕
+    │   ├── StereoScreenWindowView.swift     # 全透明等比例 3D 播放視窗與弧形／平面巨幕切換
     │   ├── NetworkBrowserView.swift         # 區網自動探索、伺服器管理、資料夾瀏覽與星號收藏
     │   ├── FavoritesView.swift              # 「我的最愛」磁碟／資料夾快速入口
     │   ├── WatchHistoryView.swift           # 「觀看紀錄」卡片清單與一鍵續播
@@ -146,36 +144,37 @@ VPIMP/
 - **5%–95% 稀疏分位數統計**：每張深度圖僅在 CPU 上對 `16 × 12`（192 個點，耗時 < 0.02 ms）取樣排序，取得 `p05` 與 `p95` 作為有效深度區間，徹底避免單一極端雜訊像素將整張深度圖壓扁。
 - **切鏡偵測（Scene-Cut Detection）**：比對前後兩幀正規化特徵簽名的平均絕對誤差（MAD）；當誤差 `> 0.16` 時判定為鏡頭切換，通知 GPU 著色器將時間平滑係數瞬間拉高至 `alpha = 1.0`，消除切鏡時的舊畫面 3D 殘影延遲。
 
-### 3. Metal GPU 逐像素雙眼立體合成（Stereo DIBR）
-- 檔案：`IINAVision/Spatial/StereoDIBRSynthesizer.swift`
-- 參考 **CineUltra** 等頂尖 visionOS 3D 播放器架構，在單一 `MTLCommandBuffer` 內執行兩個 GPU Compute Kernel（M2 GPU 總耗時約 0.4 ms）：
+### 3. Metal GPU 逐像素雙眼立體合成與色彩管理（Stereo DIBR + SDR/HDR）
+- 檔案：`IINAVision/Spatial/StereoDIBRSynthesizer.swift`、`IINAVision/Player/MpvPlaybackEngine.swift`
+- 參考 **CineUltra** 等頂尖 visionOS 3D 播放器架構，在單一 `MTLCommandBuffer` 內執行兩個 GPU Compute Kernel（M2 GPU 總耗時約 0.4 ms），並搭配 `sws-allow-zimg=no`（停用慢速單執行緒 `zimg`、改用 ARM NEON `fast-bilinear`）與每幀 `CVMetalTextureCacheFlush` 維持高流暢度：
   1. **`smoothDepthKernel`（深度圖前處理）**：
      - 5 點十字空間濾波消除深度邊緣鋸齒。
      - 以 `p05`–`p95` 正規化後套用 **Smoothstep S 曲線**（`t * t * (3 - 2t)`）拉開前景人物與遠景的立體層次。
      - 於 GPU 私有紋理（`r16Float`）上執行時間指數移動平均（EMA），抑制影格間閃爍。
-  2. **`synthesizeStereoDIBR`（雙眼視差合成）**：
-     - 關閉 3D 時：直接 1:1 原像素寫入左右眼紋理，零畫質損失。
-     - 開啟 3D 時：採用 **前景深度膨脹（3-tap dilation）＋ 3 次連續不動點反向位移疊代（Continuous Fixed-Point Backward Warp）**：
+  2. **`synthesizeStereoDIBR`（雙眼視差合成 ＋ 即時色彩管理）**：
+     - **色彩管線**：自動偵測 `libmpv` 回報的 `video-params/gamma` 與 `video-params/primaries`：
+       - **SDR（BT.709 / sRGB）**：以 3 道快速多項式 MAD 指令將 sRGB 轉為線性空間（誤差 `< 0.0005`），消除 RealityKit 雙重 Gamma 造成的畫面泛白。
+       - **HDR10（PQ ST 2084）與 HLG**：執行標準 EOTF 轉換並套用高光柔和壓縮（203 nits 漫反射白點映射至 0.80，高光平滑過渡至 1.0 不死白），同時將 **BT.2020** 廣色域透過色彩矩陣對應至線性 Rec.709。
+     - **立體合成**：關閉 3D 時直接 1:1 寫入左右眼紋理；開啟 3D 時採用 **前景深度膨脹（3-tap dilation）＋ 3 次連續不動點反向位移疊代（Continuous Fixed-Point Backward Warp）**：
        $$\text{srcU}_{k+1} = \text{mix}\!\left(\text{srcU}_k,\; \text{clamp}\!\left(u - \text{eyeSign}\cdot(d_{\text{eff}} - \text{convergence})\cdot\text{maxDisp},\; 0,\; 1\right),\; 0.65\right)$$
        其中左眼 `eyeSign = +1`、右眼 `eyeSign = -1`（前景物體在左眼偏右、右眼偏左，雙眼自然匯聚於銀幕前方產生真出屏立體感）。
-     - 由於全程為 $C^0$ 連續平滑函數，徹底消除離散光線步進造成的橫條破圖與黑洞撕裂，並直接寫入 RealityKit 的雙眼 **`LowLevelTexture`**。
+     - 全程為 $C^0$ 連續平滑函數，徹底消除橫條破圖與撕裂，並直接寫入 32-bit `rgba8Unorm` 雙眼 **`LowLevelTexture`** 以兼顧色彩飽和度與最低 GPU 頻寬負擔。
 
 ### 4. RealityKit 左右眼獨立渲染（CameraIndexSwitch）
 - 檔案：`IINAVision/Resources/StereoCinemaMaterial.usda`、`StereoCinemaMaterial.reality`
 - 使用 MaterialX 節點 `ND_realitykit_geometry_switch_cameraindex_color3` 搭配 `ND_image_color3`（`LeftTexture`、`RightTexture`）與 `ND_realitykit_unlit_surfaceshader`，並以 Xcode 內建 `realitytool compile` 預編譯為 visionOS 2.0 原生 `.reality` 資產。
 - Vision Pro 渲染左眼畫面時採樣 `LeftTexture`，渲染右眼時採樣 `RightTexture`，在平面巨幕與弧形巨幕上皆呈現真正的雙眼立體 3D。
 
-### 5. 3D 前景懸浮字幕圖層
-- 檔案：`IINAVision/Player/MpvPlaybackEngine.swift`、`IINAVision/Views/StereoScreenWindowView.swift`
-- 若將字幕直接燒錄在 2D 畫面中再送進 AI 深度轉換，AI 會誤判字幕深度而造成文字扭曲或被人物遮擋。
-- 本專案在 3D 模式且使用文字字幕（SRT / ASS / VTT）時，自動設 `libmpv` 為 `sub-visibility=no`，改由監聽 `sub-text` 屬性並透過 RealityKit `Attachment` 將字幕渲染於銀幕正前方 **`z = +0.045m`** 處，讓字幕在空間中永遠清楚懸浮於所有 3D 前景物體之前；若是藍光圖片字幕（PGS）或切回 2D 模式，則自動恢復原生燒錄。
-
-### 6. 同資料夾模糊檔名字幕自動比對
-- 檔案：`IINAVision/Player/SubtitleAutoLoader.swift`
-- 針對本機、SMB 與 WebDAV 影片所在資料夾掃描 `.srt / .ass / .ssa / .vtt / .sub / .sup / .idx / .smi`：
+### 5. 同資料夾模糊檔名字幕自動比對、多編碼轉 UTF-8 與 CJK 字型備援
+- 檔案：`IINAVision/Player/SubtitleAutoLoader.swift`、`IINAVision/Player/MpvPlaybackEngine.swift`
+- **模糊檔名自動載入**：針對本機、SMB 與 WebDAV 影片所在資料夾掃描 `.srt / .ass / .ssa / .vtt / .sub / .sup / .idx / .smi`：
   1. 去除副檔名與常見解析度／編碼／語言雜訊詞（如 `1080p`、`BluRay`、`x264`、`TrueHD`、`cht` 等）。
   2. 進行子字串包含比對與關鍵字重疊率比對，同時驗證劇集編號（如 `S01E02`）避免多集影集誤載其他集的字幕。
   3. 依語言優先序（繁體中文 > 雙語 > 簡體中文 > 其他）排序，自動下載至本機快取並透過 `sub-add` 掛載。
+- **防方框（`□□□`）編碼與字型雙重保障**：
+  - 所有自動與手動載入的文字字幕檔在交給 `libmpv` 前，會自動偵測並將 **Big5-HKSCS／Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 轉碼為標準 UTF-8。
+  - `libmpv` 預設啟用 `sub-codepage=auto`、`embeddedfonts=yes` 與 `sub-font=PingFang TC`，即使內封或外掛 ASS 字幕指定了 Windows 專屬字型，仍會由系統內建蘋方體正確顯示所有繁簡中文字元。
+  - 字幕直接由 `libmpv`/`libass` 原生零位移渲染（無額外 SwiftUI 深度合成層），避免疊加圖層造成的掉幀。
 
 ---
 
