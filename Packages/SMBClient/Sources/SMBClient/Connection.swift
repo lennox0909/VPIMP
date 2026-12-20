@@ -14,13 +14,19 @@ public class Connection {
     connection.state
   }
 
+  private static func makeTCPParameters() -> NWParameters {
+    let tcp = NWProtocolTCP.Options()
+    tcp.noDelay = true // Eliminate 25–40ms Nagle/Delayed-ACK stalls on every SMB2 READ packet
+    return NWParameters(tls: nil, tcp: tcp)
+  }
+
   public init(host: String) {
     self.host = host
     let endpoint = NWEndpoint.hostPort(
       host: NWEndpoint.Host(host),
       port: NWEndpoint.Port(integerLiteral: 445)
     )
-    connection = NWConnection(to: endpoint, using: .tcp)
+    connection = NWConnection(to: endpoint, using: Self.makeTCPParameters())
     onDisconnected = { _ in }
   }
 
@@ -30,7 +36,7 @@ public class Connection {
       host: NWEndpoint.Host(host),
       port: NWEndpoint.Port(rawValue: UInt16(port))!
     )
-    connection = NWConnection(to: endpoint, using: .tcp)
+    connection = NWConnection(to: endpoint, using: Self.makeTCPParameters())
     onDisconnected = { _ in }
   }
 

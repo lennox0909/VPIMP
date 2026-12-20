@@ -36,7 +36,8 @@ public enum Negotiate {
       dialectCount = UInt16(dialects.count)
       self.securityMode = securityMode
       reserved = 0
-      capabilities = []
+      // Advertise SMB2_GLOBAL_CAP_LARGE_MTU so SMB 2.1+ servers grant 1 MB maxReadSize instead of 64 KB
+      capabilities = [.largeMtu]
       clientGuid = UUID()
       clientStartTime = 0
       self.dialects = dialects
