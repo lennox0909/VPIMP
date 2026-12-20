@@ -139,9 +139,15 @@ enum SubtitleAutoLoader {
                 return utf8
             }
         }
-        // 4. Fallback to UTF-16LE without BOM or ISO Latin-1
-        if let str = String(data: data, encoding: .utf16LittleEndian), let out = str.data(using: .utf8) {
-            return out
+        // 4. Only treat as BOM-less UTF-16LE if ASCII null-byte pattern is clearly present (>25% zero bytes)
+        let sampleCount = min(data.count, 512)
+        if sampleCount >= 8 {
+            let zeroBytes = data.prefix(sampleCount).filter { $0 == 0 }.count
+            if zeroBytes * 4 > sampleCount,
+               let str = String(data: data, encoding: .utf16LittleEndian),
+               let out = str.data(using: .utf8) {
+                return out
+            }
         }
         return data
     }

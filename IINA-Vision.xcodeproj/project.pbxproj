@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		015B3DA5091FFB936C2B85E8 /* CoreML.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4AD451234174A1AF14974DC4 /* CoreML.framework */; };
+		07D6907423B7CF20F95DA918 /* NotoSansTC-Medium.otf in Resources */ = {isa = PBXBuildFile; fileRef = E029FE1E5A3C67ED2192D1EA /* NotoSansTC-Medium.otf */; };
 		0B44F860452220B719FE7956 /* SMBClient in Frameworks */ = {isa = PBXBuildFile; productRef = 864032EF0F3CAE238A4C38B9 /* SMBClient */; };
 		13674C0CB9C948B6CE5D02F1 /* WebDavService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E631C69108CB157561E83BD3 /* WebDavService.swift */; };
 		1A90B374E154D17AD14C31DB /* NetworkModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C80E5F61A498EFEAC32E9CE /* NetworkModels.swift */; };
@@ -82,6 +83,7 @@
 		9DE365B002F0EEE95E4D71F4 /* ImmersiveCinemaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveCinemaView.swift; sourceTree = "<group>"; };
 		D3E4631C218250CB70719C67 /* WatchHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHistoryView.swift; sourceTree = "<group>"; };
 		D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = DepthAnythingV2SmallF16.mlpackage; sourceTree = "<group>"; };
+		E029FE1E5A3C67ED2192D1EA /* NotoSansTC-Medium.otf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "NotoSansTC-Medium.otf"; sourceTree = "<group>"; };
 		E631C69108CB157561E83BD3 /* WebDavService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebDavService.swift; sourceTree = "<group>"; };
 		EEB24051A521D4732A0D1492 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		F0223B210A3CCF4C902152DF /* Native4KHardwareEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Native4KHardwareEngine.swift; sourceTree = "<group>"; };
@@ -147,6 +149,7 @@
 			children = (
 				7393EC9F8D024109AA75E9D4 /* StereoCinemaMaterial.reality */,
 				6B40AF42A840E378CA8163CA /* StereoCinemaMaterial.usda */,
+				D8130C52122083A838F57A93 /* Fonts */,
 				87164D2E86E6A1D9C4327B0D /* Models */,
 			);
 			path = Resources;
@@ -214,6 +217,14 @@
 				B161892DD8091BD78BC3C78C /* Frameworks */,
 				F27E5697D41374ED1E2E5D15 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		D8130C52122083A838F57A93 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				E029FE1E5A3C67ED2192D1EA /* NotoSansTC-Medium.otf */,
+			);
+			path = Fonts;
 			sourceTree = "<group>";
 		};
 		DC4232CFA4839A5D36AE8E76 /* Player */ = {
@@ -305,6 +316,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				07D6907423B7CF20F95DA918 /* NotoSansTC-Medium.otf in Resources */,
 				719F787B1957EA97816A905F /* StereoCinemaMaterial.reality in Resources */,
 				DC900D70023EF728C7CF0A7B /* StereoCinemaMaterial.usda in Resources */,
 			);

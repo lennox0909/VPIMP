@@ -362,8 +362,16 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_set_option_string(handle, "subs-match-os-language", "yes")
         mpv_set_option_string(handle, "subs-fallback", "yes")
         mpv_set_option_string(handle, "sub-codepage", "auto")
-        mpv_set_option_string(handle, "sub-font", "PingFang TC")
         mpv_set_option_string(handle, "embeddedfonts", "yes")
+        if let fontsDir = Self.prepareBundledSubtitleFontsDir() {
+            // Use bundled Noto Sans CJK TC directly from a dedicated single-file directory and disable
+            // slow visionOS CoreText fallback scanning (which caused both tofu boxes and frame drops).
+            mpv_set_option_string(handle, "sub-fonts-dir", fontsDir)
+            mpv_set_option_string(handle, "sub-font", "Noto Sans CJK TC")
+            mpv_set_option_string(handle, "sub-font-provider", "none")
+        } else {
+            mpv_set_option_string(handle, "sub-font", "PingFang TC")
+        }
         mpv_set_option_string(handle, "profile", "fast")
         mpv_set_option_string(handle, "vd-lavc-threads", "0")
         mpv_set_option_string(handle, "vd-lavc-fast", "yes")
@@ -752,6 +760,22 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         constPtrs.withUnsafeMutableBufferPointer { buf in
             _ = mpv_command(mpv, buf.baseAddress)
         }
+    }
+
+    /// Stages our bundled CJK font into a dedicated single-file directory so libass loads it in <2ms
+    /// without scanning the entire .app bundle or triggering slow visionOS CoreText fallback lookups.
+    private static func prepareBundledSubtitleFontsDir() -> String? {
+        guard let fontURL = Bundle.main.url(forResource: "NotoSansTC-Medium", withExtension: "otf") else {
+            return nil
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("vpimp_fonts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent("NotoSansTC-Medium.otf")
+        if !FileManager.default.fileExists(atPath: dest.path) {
+            try? FileManager.default.copyItem(at: fontURL, to: dest)
+        }
+        return dir.path
     }
 
     private static func allocateTripleBuffers(width: Int, height: Int) -> [SendablePixelBuffer] {

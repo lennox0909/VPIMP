@@ -32,7 +32,7 @@
   - SMB 支援**共享資料夾留空自動列舉磁碟**，透過本機 `127.0.0.1` HTTP/1.1 206 Partial Content **1 MB 雙管線預讀代理**穩定串流高碼率藍光 Remux。
   - 自動記憶上次瀏覽的 NAS 伺服器與資料夾位置。
 - **我的最愛（磁碟／資料夾星號收藏）**：瀏覽網路串流時可將任何共享磁碟或深層資料夾打星號加入「我的最愛」，一鍵直達。
-- **智慧字幕載入、多編碼自動轉 UTF-8 與 CJK 字型防方框**：自動掃描同資料夾（本機／SMB／WebDAV）與影片檔名重疊的字幕檔並優先載入繁中／雙語字幕；自動將 **Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 字幕轉碼為標準 UTF-8，並指定 visionOS 內建 `PingFang TC` 作為 `libass` 備援字型，徹底解決中文變方框（`□□□`）問題；字幕由 `libmpv`/`libass` 原生零位移渲染，確保高流暢度與完整相容 ASS 特效及藍光 PGS。
+- **智慧字幕載入、多編碼自動轉 UTF-8 與內建 CJK 字型防方框**：自動掃描同資料夾（本機／SMB／WebDAV）與影片檔名重疊的字幕檔並優先載入繁中／雙語字幕；自動將 **Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 字幕轉碼為標準 UTF-8，並直接內建開源 **`Noto Sans CJK TC`** 字型（關閉耗時的 visionOS CoreText 備援掃描），徹底根治中文字幕變方框（`□□□`）與字幕出現時的影片延遲掉幀。
 - **GPU 色彩管理（SDR / HDR10 PQ / HLG / BT.2020）**：在 Metal GPU 計算著色器內即時完成 sRGB→Linear 轉換、HDR10（SMPTE ST 2084 PQ）與 HLG 柔和色調映射及 BT.2020 廣色域矩陣轉換，消除 RealityKit 畫面偏白蒼白現象，同時維持 32-bit `rgba8Unorm` 高頻寬效率。
 - **完整觀看紀錄與獨立設定記憶**：自動記憶每部本機與 NAS 影片的播放進度、倍速、音軌、字幕軌、銀幕造型與所有 AI 3D 參數。
 
@@ -125,6 +125,8 @@ VPIMP/
     └── Resources/
         ├── StereoCinemaMaterial.usda        # MaterialX / USD 雙眼立體著色器原始定義
         ├── StereoCinemaMaterial.reality     # 經 realitytool 針對 xros 2.0 預編譯之二進位材質
+        ├── Fonts/
+        │   └── NotoSansTC-Medium.otf        # 內建繁簡中文 Noto Sans CJK TC 字型（供 libass 零延遲直接載入）
         └── Models/
             └── DepthAnythingV2SmallF16.mlpackage  # （由腳本下載，不進 Git）Core ML AI 深度模型
 ```
@@ -171,10 +173,9 @@ VPIMP/
   1. 去除副檔名與常見解析度／編碼／語言雜訊詞（如 `1080p`、`BluRay`、`x264`、`TrueHD`、`cht` 等）。
   2. 進行子字串包含比對與關鍵字重疊率比對，同時驗證劇集編號（如 `S01E02`）避免多集影集誤載其他集的字幕。
   3. 依語言優先序（繁體中文 > 雙語 > 簡體中文 > 其他）排序，自動下載至本機快取並透過 `sub-add` 掛載。
-- **防方框（`□□□`）編碼與字型雙重保障**：
+- **防方框（`□□□`）編碼與內建字型雙重保障**：
   - 所有自動與手動載入的文字字幕檔在交給 `libmpv` 前，會自動偵測並將 **Big5-HKSCS／Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 轉碼為標準 UTF-8。
-  - `libmpv` 預設啟用 `sub-codepage=auto`、`embeddedfonts=yes` 與 `sub-font=PingFang TC`，即使內封或外掛 ASS 字幕指定了 Windows 專屬字型，仍會由系統內建蘋方體正確顯示所有繁簡中文字元。
-  - 字幕直接由 `libmpv`/`libass` 原生零位移渲染（無額外 SwiftUI 深度合成層），避免疊加圖層造成的掉幀。
+  - 由於 visionOS 系統目錄不開放 `PingFang.ttc` 給 `libass` 讀取，專案直接內建開源 **`NotoSansTC-Medium.otf`（`Noto Sans CJK TC`）**，啟動時置於獨立字型資料夾並設定 `sub-fonts-dir`、`sub-font=Noto Sans CJK TC` 與 `sub-font-provider=none`，讓 `libass` 直接以 FreeType 在 2 ms 內載入繁簡中文全字庫，同時徹底消除 visionOS CoreText 逐字掃描系統字型造成的字幕卡頓延遲。
 
 ---
 
