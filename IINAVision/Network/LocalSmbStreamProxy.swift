@@ -161,9 +161,9 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
         }
 
         let client = SMBClient(host: target.server.host, port: target.server.port)
+        var openedReader: FileReader? = nil
         do {
             try await client.login(username: target.server.username, password: target.server.password)
-            defer { Task { _ = try? await client.logoff() } }
             try await client.connectShare(shareName)
 
             let fileSize: Int64
@@ -176,6 +176,7 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
             }
             guard let range = parseRange(rangeHeader, totalSize: fileSize) else {
                 await sendSimpleResponse(connection, status: "416 Range Not Satisfiable")
+                _ = try? await client.logoff()
                 return
             }
 
@@ -194,16 +195,18 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
 
             guard await sendData(connection, Data(headers.utf8)) else {
                 connection.cancel()
+                _ = try? await client.logoff()
                 return
             }
 
             if method == "HEAD" || contentLength == 0 {
                 connection.cancel()
+                _ = try? await client.logoff()
                 return
             }
 
             let reader = client.fileReader(path: innerPath)
-            defer { Task { _ = try? await reader.close() } }
+            openedReader = reader
 
             // Fast first-byte ramp: fetch 128 KB first so seek resumes immediately, then pipeline 1 MB chunks
             let initialChunkSize: Int64 = 128 * 1024
@@ -231,13 +234,22 @@ final class LocalSmbStreamProxy: @unchecked Sendable {
                 if chunk.isEmpty { break }
                 inflight = scheduleNextChunk()
                 if !(await sendData(connection, chunk)) {
-                    inflight?.cancel()
+                    // Wait for the single in-flight SMB read to finish BEFORE calling close()/logoff()
+                    // so SMBClient's Connection.receive never races two packets on the same socket.
+                    _ = try? await inflight?.value
+                    inflight = nil
                     break
                 }
             }
             connection.cancel()
+            _ = try? await reader.close()
+            _ = try? await client.logoff()
         } catch {
             await sendSimpleResponse(connection, status: "502 Bad Gateway")
+            if let r = openedReader {
+                _ = try? await r.close()
+            }
+            _ = try? await client.logoff()
         }
     }
 

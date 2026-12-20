@@ -19,8 +19,8 @@ final class VideoThumbnailCache: @unchecked Sendable {
 
     private let memoryCache = NSCache<NSString, UIImage>()
     private let cacheDir: URL
-    private let extractQueue = DispatchQueue(label: "io.iina.vision.thumb.extract", qos: .utility, attributes: .concurrent)
-    private let concurrencySemaphore = DispatchSemaphore(value: 2)
+    private let extractQueue = DispatchQueue(label: "io.iina.vision.thumb.extract", qos: .utility)
+    private let concurrencySemaphore = DispatchSemaphore(value: 1)
     private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private let inflightLock = OSAllocatedUnfairLock(initialState: Set<String>())
 
