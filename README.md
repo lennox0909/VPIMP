@@ -23,18 +23,22 @@
 
 ## 核心功能
 
-- **全格式藍光解碼引擎（MPVKit）**：整合 `libmpv 0.42.0` + `FFmpeg` + `libass` + `dav1d` + `libdovi` + `VideoToolbox` 硬體解碼，原生播放 `.mkv / .mp4 / .mov / .ts / .m2ts / .webm / .avi`，支援 **Dolby TrueHD 7.1 Atmos、DTS-HD MA、AC-3、EAC-3、FLAC、AAC** 多音軌切換與 **ASS / SRT / 藍光 HDMV PGS** 字幕。
+- **全格式藍光解碼引擎（MPVKit）**：整合 `libmpv 0.42.0` + `FFmpeg` + `libass` + `dav1d` + `libdovi` + `VideoToolbox` 硬體解碼，原生播放 `.mkv / .mp4 / .mov / .ts / .m2ts / .webm / .avi / .wmv / .asf`，支援 **Dolby TrueHD 7.1 Atmos、DTS-HD MA、AC-3、EAC-3、FLAC、AAC** 多音軌切換與 **ASS / SRT / 藍光 HDMV PGS** 字幕，並內建 **WMV / ASF 專屬軟體流暢解碼配置**（`hwdec=no`、`vd-lavc-skiploopfilter=all`、`framedrop=decoder+vo`、時間戳修正）。
+- **極速快轉跳轉優化**：時間軸滑桿採「拖曳預覽、放手單次跳轉」機制搭配 `libmpv` **關鍵影格瞬跳（`hr-seek=no` + `absolute+keyframes`）** 與 SMB 代理的檔案大小快取及 **128 KB 首塊快速首發**，大幅縮短快轉 10 分鐘以上的等待停頓。
 - **AI 即時 2D → 3D 雙眼立體轉換**：透過 Apple 官方 FP16 Core ML 模型 `DepthAnythingV2SmallF16` 在 Neural Engine 即時運算，搭配 Metal GPU 逐像素合成左右眼畫面，免預先轉檔、開片即享 3D 效果，並可隨時一鍵切換 2D 原畫質／3D 立體模式與即時調整景深強度、焦點平面（出屏／入屏）及防閃爍平滑度。
 - **平面巨幕與弧形巨幕雙模式＋原生環境常駐**：兩種模式皆內建 visionOS 原生環境（月球、胡德山、優勝美地等），觀影時可直接轉動右上角 **Digital Crown 旋鈕** 自由調整沉浸度（0%–100%）。
 - **透明自適應播放視窗**：播放視窗採用全透明背景，開片或切換不同長寬比影片（16:9 / 2.39:1 寬銀幕 / 4:3 / 直式影片）時自動鎖定等比例視窗尺寸，四周預留安全操作邊距，可用手拖移至任意空間位置（含躺看天花板）並從四角等比例縮放。
-- **區域網路串流與自動搜尋（SMB2/3 + WebDAV）**：
+- **區域網路串流與自動搜尋（內建修補版 SMB2/3 + WebDAV）**：
   - 結合 **Bonjour（mDNS）** 與區網 `/24` 並行連接埠掃描，自動探索家中 NAS 與電腦。
-  - SMB 支援**共享資料夾留空自動列舉磁碟**，透過本機 `127.0.0.1` HTTP/1.1 206 Partial Content **1 MB 雙管線預讀代理**穩定串流高碼率藍光 Remux。
+  - 內建修補版靜態函式庫 `Packages/SMBClient`（強化 `Connection` 與 `ByteReader` 封包長度邊界檢查，徹底消除斷線截斷封包造成的閃退）；SMB 支援**共享資料夾留空自動列舉磁碟**，透過本機 `127.0.0.1` HTTP/1.1 206 Partial Content **128 KB 首發＋1 MB 雙管線預讀代理**穩定串流高碼率藍光 Remux。
   - 自動記憶上次瀏覽的 NAS 伺服器與資料夾位置。
+- **全格式影片靜態預覽縮圖與背景快取**：
+  - 網路串流資料夾與觀看紀錄卡片皆顯示 **16:9 圓角靜態預覽圖**，採用 **RAM（`NSCache`）＋ App 本機磁碟（`Library/Caches/vpimp_thumbnails/`）** 雙層持久化快取，重開 App 後仍可秒開顯示。
+  - 採用 **2 條復用 SMB 連線池 ＋ 首輪 512 KB 快速讀取 ＋ FFmpeg 並行快速解碼**，並在**播放影片時同步於背景低優先度預載同資料夾其餘影片縮圖**，看完影片回到清單即已全部出圖。
 - **我的最愛（磁碟／資料夾星號收藏）**：瀏覽網路串流時可將任何共享磁碟或深層資料夾打星號加入「我的最愛」，一鍵直達。
 - **智慧字幕載入、多編碼自動轉 UTF-8 與內建 CJK 字型防方框**：自動掃描同資料夾（本機／SMB／WebDAV）與影片檔名重疊的字幕檔並優先載入繁中／雙語字幕；自動將 **Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 字幕轉碼為標準 UTF-8，並直接內建開源 **`Noto Sans CJK TC`** 字型（透過 `CTFontManagerRegisterFontsForURL` 行程內註冊讓 `libass` CoreText 首次查詢即命中），徹底根治中文字幕變方框（`□□□`）與字幕出現時的影片延遲掉幀。
 - **GPU 色彩管理（SDR / HDR10 PQ / HLG / BT.2020）**：在 Metal GPU 計算著色器內即時完成 sRGB→Linear 轉換、HDR10（SMPTE ST 2084 PQ）與 HLG 柔和色調映射及 BT.2020 廣色域矩陣轉換，消除 RealityKit 畫面偏白蒼白現象，同時維持 32-bit `rgba8Unorm` 高頻寬效率。
-- **完整觀看紀錄與獨立設定記憶**：自動記憶每部本機與 NAS 影片的播放進度、倍速、音軌、字幕軌、銀幕造型與所有 AI 3D 參數。
+- **完整觀看紀錄與獨立設定記憶**：自動記憶每部本機與 NAS 影片的播放進度、倍速、音軌、**完整字幕選擇（含內封軌、自動載入外掛檔名、手動外掛路徑與明確關閉狀態）**、銀幕造型與所有 AI 3D 參數。
 
 ---
 
@@ -89,8 +93,10 @@ flowchart TD
 
 ```text
 VPIMP/
-├── project.yml                              # XcodeGen 專案定義檔（SwiftPM、Framework、Info.plist）
+├── project.yml                              # XcodeGen 專案定義檔（MPVKit、原生 SMBClient 靜態函式庫、Info.plist）
 ├── IINA-Vision.xcodeproj/                   # Xcode 專案檔（含關閉 Metal API Validation 之 Scheme）
+├── Packages/
+│   └── SMBClient/                           # 內建修補版 SMB2/3 函式庫（強化 Connection / ByteReader 封包邊界防護）
 ├── Scripts/
 │   └── download_depth_model.sh              # 自動從 Hugging Face 下載 Core ML DepthAnythingV2SmallF16
 └── IINAVision/
@@ -108,10 +114,11 @@ VPIMP/
     │   ├── LocalSmbStreamProxy.swift        # 本機 127.0.0.1 HTTP 206 1MB 雙管線預讀串流代理
     │   └── WebDavService.swift              # WebDAV PROPFIND XML 解析與 Basic Auth 下載
     ├── Player/
-    │   ├── MpvPlaybackEngine.swift          # libmpv 播放核心、音軌／字幕軌管理、色彩偵測與高速渲染設定
+    │   ├── MpvPlaybackEngine.swift          # libmpv 播放核心、關鍵影格瞬跳、WMV 流暢調校、色彩偵測與字型註冊
     │   ├── Native4KHardwareEngine.swift     # 實驗性 FFmpeg + VideoToolbox 原生 4K 硬解管線
-    │   ├── SpatialPlayerViewModel.swift     # 全域狀態管理（@Observable）、自動字幕與歷史同步
-    │   └── SubtitleAutoLoader.swift         # 同資料夾模糊檔名比對、Big5/GB18030/UTF-16→UTF-8 轉碼快取
+    │   ├── SpatialPlayerViewModel.swift     # 全域狀態管理（@Observable）、自動字幕、字幕紀錄還原與歷史同步
+    │   ├── SubtitleAutoLoader.swift         # 同資料夾模糊檔名比對、Big5/GB18030/UTF-16→UTF-8 轉碼快取
+    │   └── VideoThumbnailCache.swift        # 2 連線復用 SMB 池、512KB 首讀、FFmpeg 縮圖擷取、磁碟快取與背景預載
     ├── Spatial/
     │   ├── StereoDIBRSynthesizer.swift      # Metal GPU 雙核計算著色器（深度平滑 + 左右眼 DIBR + SDR/HDR 色彩管理）
     │   └── SpatialCinemaMeshBuilder.swift   # 空間銀幕幾何建立器
