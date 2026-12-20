@@ -32,7 +32,7 @@
   - SMB 支援**共享資料夾留空自動列舉磁碟**，透過本機 `127.0.0.1` HTTP/1.1 206 Partial Content **1 MB 雙管線預讀代理**穩定串流高碼率藍光 Remux。
   - 自動記憶上次瀏覽的 NAS 伺服器與資料夾位置。
 - **我的最愛（磁碟／資料夾星號收藏）**：瀏覽網路串流時可將任何共享磁碟或深層資料夾打星號加入「我的最愛」，一鍵直達。
-- **智慧字幕載入、多編碼自動轉 UTF-8 與內建 CJK 字型防方框**：自動掃描同資料夾（本機／SMB／WebDAV）與影片檔名重疊的字幕檔並優先載入繁中／雙語字幕；自動將 **Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 字幕轉碼為標準 UTF-8，並直接內建開源 **`Noto Sans CJK TC`** 字型（關閉耗時的 visionOS CoreText 備援掃描），徹底根治中文字幕變方框（`□□□`）與字幕出現時的影片延遲掉幀。
+- **智慧字幕載入、多編碼自動轉 UTF-8 與內建 CJK 字型防方框**：自動掃描同資料夾（本機／SMB／WebDAV）與影片檔名重疊的字幕檔並優先載入繁中／雙語字幕；自動將 **Big5／GB18030／GBK／UTF-16／Shift-JIS／EUC-KR** 字幕轉碼為標準 UTF-8，並直接內建開源 **`Noto Sans CJK TC`** 字型（透過 `CTFontManagerRegisterFontsForURL` 行程內註冊讓 `libass` CoreText 首次查詢即命中），徹底根治中文字幕變方框（`□□□`）與字幕出現時的影片延遲掉幀。
 - **GPU 色彩管理（SDR / HDR10 PQ / HLG / BT.2020）**：在 Metal GPU 計算著色器內即時完成 sRGB→Linear 轉換、HDR10（SMPTE ST 2084 PQ）與 HLG 柔和色調映射及 BT.2020 廣色域矩陣轉換，消除 RealityKit 畫面偏白蒼白現象，同時維持 32-bit `rgba8Unorm` 高頻寬效率。
 - **完整觀看紀錄與獨立設定記憶**：自動記憶每部本機與 NAS 影片的播放進度、倍速、音軌、字幕軌、銀幕造型與所有 AI 3D 參數。
 
@@ -55,7 +55,7 @@ flowchart TD
     end
 
     subgraph Core["播放與解碼核心"]
-        MPV["MpvPlaybackEngine (MPVKit / libmpv)<br/>VideoToolbox 硬解 · ARM NEON fast-bilinear (sws-allow-zimg=no)<br/>PingFang TC 原生 libass 字幕 · 5 組 IOSurface 環形緩衝"]
+        MPV["MpvPlaybackEngine (MPVKit / libmpv)<br/>VideoToolbox 硬解 · ARM NEON fast-bilinear (sws-allow-zimg=no)<br/>Noto Sans CJK TC 原生 libass 字幕 · 5 組 IOSurface 環形緩衝"]
     end
 
     subgraph AI["AI 深度與立體合成管線"]
