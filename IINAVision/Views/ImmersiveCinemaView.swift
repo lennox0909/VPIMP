@@ -23,7 +23,8 @@ final class StereoFramePipeline {
             synthesizer.processFrame(
                 videoPixelBuffer: latest.buffer,
                 depthFrame: viewModel.latestDepthFrame,
-                settings: viewModel.aiSettings
+                settings: viewModel.aiSettings,
+                colorProfile: viewModel.videoColorProfile
             )
         }
 
@@ -43,7 +44,8 @@ final class StereoFramePipeline {
                     self.synthesizer.processFrame(
                         videoPixelBuffer: latest.buffer,
                         depthFrame: viewModel.latestDepthFrame,
-                        settings: viewModel.aiSettings
+                        settings: viewModel.aiSettings,
+                        colorProfile: viewModel.videoColorProfile
                     )
                 }
             }

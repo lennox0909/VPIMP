@@ -27,8 +27,8 @@ final class StereoDIBRSynthesizer {
         var hasDepth: UInt32
         var isPlanarYUV: UInt32
         var isFullRange: UInt32
-        var isHDR10: UInt32
-        var reserved: UInt32
+        var transferMode: UInt32   // 0 = SDR sRGB, 1 = HDR10 PQ (ST.2084), 2 = HLG
+        var isBT2020: UInt32       // 1 = BT.2020 wide gamut -> Linear Rec.709/P3 EDR
     }
 
     private let device: MTLDevice?
@@ -69,7 +69,8 @@ final class StereoDIBRSynthesizer {
     func processFrame(
         videoPixelBuffer: CVPixelBuffer,
         depthFrame: DepthMapFrame?,
-        settings: AIDepthSettings
+        settings: AIDepthSettings,
+        colorProfile: VideoColorProfile = VideoColorProfile()
     ) {
         guard let device, let commandQueue, let textureCache, let stereoPipeline else { return }
 
@@ -77,11 +78,11 @@ final class StereoDIBRSynthesizer {
         let height = CVPixelBufferGetHeight(videoPixelBuffer)
         guard width > 0, height > 0 else { return }
 
-        // Create native-resolution Left & Right LowLevelTextures (up to 4K 3840x2160)
+        // Use rgba16Float (16-bit Linear Float) so both SDR gamma-2.2 contrast AND true Vision Pro EDR/HDR highlights (>1.0) render accurately
         if leftLLT == nil || rightLLT == nil || currentWidth != width || currentHeight != height {
             let desc = LowLevelTexture.Descriptor(
                 textureType: .type2D,
-                pixelFormat: .bgra8Unorm,
+                pixelFormat: .rgba16Float,
                 width: width,
                 height: height,
                 depth: 1,
@@ -206,6 +207,11 @@ final class StereoDIBRSynthesizer {
         let dstRight = rightLLT.replace(using: cmdBuf)
 
         if let enc = cmdBuf.makeComputeCommandEncoder() {
+            let effectiveTransfer: UInt32 = colorProfile.transfer != .sdr
+                ? colorProfile.transfer.rawValue
+                : (is10Bit ? VideoTransferFunction.pq.rawValue : VideoTransferFunction.sdr.rawValue)
+            let effectiveBT2020: UInt32 = (colorProfile.isBT2020 || is10Bit) ? 1 : 0
+
             var stereoU = StereoUniforms(
                 maxDisparityUV: settings.depthStrength * 0.028,
                 convergence: settings.convergence,
@@ -213,8 +219,8 @@ final class StereoDIBRSynthesizer {
                 hasDepth: (hasSmoothedDepth && smoothedDepthTex != nil) ? 1 : 0,
                 isPlanarYUV: isPlanar ? 1 : 0,
                 isFullRange: isFullRange ? 1 : 0,
-                isHDR10: is10Bit ? 1 : 0,
-                reserved: 0
+                transferMode: effectiveTransfer,
+                isBT2020: effectiveBT2020
             )
             enc.setComputePipelineState(stereoPipeline)
             enc.setTexture(tex0, index: 0)
@@ -275,8 +281,8 @@ final class StereoDIBRSynthesizer {
             uint hasDepth;
             uint isPlanarYUV;
             uint isFullRange;
-            uint isHDR10;
-            uint reserved;
+            uint transferMode;
+            uint isBT2020;
         };
 
         kernel void smoothDepthKernel(
@@ -311,7 +317,69 @@ final class StereoDIBRSynthesizer {
             smoothedDepth.write(float4(outVal, 0.0f, 0.0f, 1.0f), gid);
         }
 
-        // Sample RGB from either hardware bi-planar YCbCr (NV12 / P010 HDR10) or BGRA texture
+        // Exact sRGB / BT.709 EOTF (fixes washed-out gamma 2.2 -> 1.0 lift in RealityKit linear textures)
+        static inline float3 srgbToLinear(float3 c) {
+            float3 lo = c / 12.92f;
+            float3 hi = pow(max((c + 0.055f) / 1.055f, float3(0.0f)), float3(2.4f));
+            return select(hi, lo, c <= 0.04045f);
+        }
+
+        // Exact SMPTE ST 2084 (HDR10 / Dolby Vision PQ) EOTF -> Linear EDR (203 nits = 1.0, soft shoulder to 1.85 EDR)
+        static inline float3 pqToLinearEDR(float3 pq) {
+            const float m1 = 0.1593017578125f;
+            const float m2 = 78.84375f;
+            const float c1 = 0.8359375f;
+            const float c2 = 18.8515625f;
+            const float c3 = 18.6875f;
+            float3 p = pow(clamp(pq, 0.0f, 1.0f), float3(1.0f / m2));
+            float3 num = max(p - c1, float3(0.0f));
+            float3 den = max(c2 - c3 * p, float3(1e-6f));
+            float3 linearNits = pow(num / den, float3(1.0f / m1)) * 10000.0f;
+            // Map 203 nits diffuse white -> 1.0, preserve specular highlights smoothly up to 1.85x EDR on Vision Pro micro-OLED
+            float3 rel = linearNits / 203.0f;
+            float peak = max(rel.r, max(rel.g, rel.b));
+            if (peak > 1.0f) {
+                float maxEDR = 1.85f;
+                float mappedPeak = 1.0f + (maxEDR - 1.0f) * ((peak - 1.0f) / ((peak - 1.0f) + (maxEDR - 1.0f)));
+                rel *= (mappedPeak / peak);
+            }
+            return rel;
+        }
+
+        // ARIB STD-B67 HLG EOTF -> Linear EDR
+        static inline float3 hlgToLinearEDR(float3 hlg) {
+            const float a = 0.17883277f;
+            const float b = 0.28466892f;
+            const float c = 0.55991073f;
+            float3 lo = (hlg * hlg) / 3.0f;
+            float3 hi = (exp((hlg - c) / a) + b) / 12.0f;
+            float3 lin = select(hi, lo, hlg <= 0.5f);
+            float lum = max(1e-5f, dot(lin, float3(0.2627f, 0.6780f, 0.0593f)));
+            return lin * pow(lum, 0.2f) * 1.5f;
+        }
+
+        // Convert encoded RGB (SDR / PQ / HLG, Rec.709 or BT.2020) -> Linear RGB for RealityKit rgba16Float EDR
+        static inline float4 toLinearColorManaged(float3 rgb, constant StereoUniforms &u) {
+            float3 linearRGB;
+            if (u.transferMode == 1) {
+                linearRGB = pqToLinearEDR(rgb);
+            } else if (u.transferMode == 2) {
+                linearRGB = hlgToLinearEDR(rgb);
+            } else {
+                linearRGB = srgbToLinear(clamp(rgb, 0.0f, 1.0f));
+            }
+
+            if (u.isBT2020 != 0) {
+                // ITU-R BT.2020 -> Linear Rec.709 / sRGB gamut matrix
+                float r =  1.660491f * linearRGB.r - 0.587641f * linearRGB.g - 0.072850f * linearRGB.b;
+                float g = -0.124550f * linearRGB.r + 1.132900f * linearRGB.g - 0.008349f * linearRGB.b;
+                float b = -0.018151f * linearRGB.r - 0.100579f * linearRGB.g + 1.118730f * linearRGB.b;
+                linearRGB = max(float3(r, g, b), float3(0.0f));
+            }
+            return float4(linearRGB, 1.0f);
+        }
+
+        // Sample color-managed Linear RGB from either hardware bi-planar YCbCr (NV12 / P010 HDR10) or BGRA texture
         static inline float4 sampleVideoRGB(
             texture2d<float, access::sample> tex0,
             texture2d<float, access::sample> tex1,
@@ -321,7 +389,7 @@ final class StereoDIBRSynthesizer {
             constexpr sampler linSampler(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
             if (u.isPlanarYUV == 0) {
                 float4 c = tex0.sample(linSampler, uv);
-                return float4(c.rgb, 1.0f);
+                return toLinearColorManaged(c.rgb, u);
             }
 
             float y = tex0.sample(linSampler, uv).r;
@@ -334,9 +402,9 @@ final class StereoDIBRSynthesizer {
                 cbcr = cbcr - 0.5f;
             }
 
-            // BT.709 / BT.2020 YCbCr -> RGB matrix
+            // BT.709 / BT.2020 YCbCr -> encoded RGB matrix
             float r, g, b;
-            if (u.isHDR10 != 0) {
+            if (u.isBT2020 != 0) {
                 r = y + 1.4746f * cbcr.y;
                 g = y - 0.16455f * cbcr.x - 0.57135f * cbcr.y;
                 b = y + 1.8814f * cbcr.x;
@@ -345,7 +413,7 @@ final class StereoDIBRSynthesizer {
                 g = y - 0.18732f * cbcr.x - 0.46812f * cbcr.y;
                 b = y + 1.8556f * cbcr.x;
             }
-            return float4(clamp(float3(r, g, b), 0.0f, 1.0f), 1.0f);
+            return toLinearColorManaged(clamp(float3(r, g, b), 0.0f, 1.0f), u);
         }
 
         static inline float4 sampleEyeDIBR(

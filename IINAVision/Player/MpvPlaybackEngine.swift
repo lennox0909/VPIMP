@@ -5,6 +5,25 @@ import Libmpv
 import QuartzCore
 import os
 
+enum VideoTransferFunction: UInt32, Sendable, Equatable {
+    case sdr = 0      // BT.709 / BT.1886 / sRGB
+    case pq = 1       // HDR10 / Dolby Vision (SMPTE ST 2084 PQ)
+    case hlg = 2      // Hybrid Log-Gamma (ARIB STD-B67)
+}
+
+struct VideoColorProfile: Sendable, Equatable {
+    var transfer: VideoTransferFunction = .sdr
+    var isBT2020: Bool = false
+
+    var displayLabel: String {
+        switch transfer {
+        case .sdr: return "SDR"
+        case .pq: return isBT2020 ? "HDR10 (PQ · BT.2020)" : "HDR (PQ)"
+        case .hlg: return isBT2020 ? "HDR (HLG · BT.2020)" : "HDR (HLG)"
+        }
+    }
+}
+
 struct SendablePixelBuffer: @unchecked Sendable {
     let buffer: CVPixelBuffer
 }
@@ -41,6 +60,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         var onDurationUpdate: (@Sendable (Double) -> Void)?
         var onPauseUpdate: (@Sendable (Bool) -> Void)?
         var onVideoSizeUpdate: (@Sendable (Int, Int) -> Void)?
+        var onColorProfileUpdate: (@Sendable (VideoColorProfile) -> Void)?
         var onTracksUpdate: (@Sendable ([MediaTrackInfo], [MediaTrackInfo], Int, Int) -> Void)?
         var onSubtitleTextUpdate: (@Sendable (String) -> Void)?
         var onFileLoaded: (@Sendable () -> Void)?
@@ -387,6 +407,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         mpv_observe_property(handle, 8, "video-params/aspect", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 9, "sub-text", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 10, "track-list/count", MPV_FORMAT_INT64)
+        mpv_observe_property(handle, 11, "video-params/gamma", MPV_FORMAT_STRING)
+        mpv_observe_property(handle, 12, "video-params/primaries", MPV_FORMAT_STRING)
 
         let wakeupCtx = Unmanaged.passUnretained(self).toOpaque()
         mpv_set_wakeup_callback(handle, { rawCtx in
@@ -456,6 +478,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &pauseFlag)
 
             refreshVideoDimensions(handle: handle)
+            refreshColorProfile(handle: handle)
             refreshTrackList(handle: handle)
             cbs.onFileLoaded?()
 
@@ -488,6 +511,8 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                 }
             case "video-params/dw", "video-params/dh", "video-params/aspect":
                 refreshVideoDimensions(handle: handle)
+            case "video-params/gamma", "video-params/primaries":
+                refreshColorProfile(handle: handle)
             case "aid", "sid", "track-list/count":
                 refreshTrackList(handle: handle)
             case "sub-text":
@@ -544,6 +569,24 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
         let cbs = callbackLock.withLock { $0 }
         cbs.onVideoSizeUpdate?(targetW, targetH)
+    }
+
+    private func refreshColorProfile(handle: OpaquePointer) {
+        let gamma = (getStringProperty(handle, "video-params/gamma") ?? "").lowercased()
+        let primaries = (getStringProperty(handle, "video-params/primaries") ?? "").lowercased()
+
+        let transfer: VideoTransferFunction
+        if gamma.contains("pq") || gamma.contains("st2084") || gamma.contains("2084") {
+            transfer = .pq
+        } else if gamma.contains("hlg") {
+            transfer = .hlg
+        } else {
+            transfer = .sdr
+        }
+        let isBT2020 = primaries.contains("2020") || primaries.contains("2100")
+
+        let profile = VideoColorProfile(transfer: transfer, isBT2020: isBT2020)
+        callbackLock.withLock { $0 }.onColorProfileUpdate?(profile)
     }
 
     private func refreshTrackList(handle: OpaquePointer) {

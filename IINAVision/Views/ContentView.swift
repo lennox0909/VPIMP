@@ -253,6 +253,14 @@ struct ContentView: View {
             HStack {
                 Label(viewModel.viewingMode.rawValue, systemImage: viewModel.viewingMode.systemImage)
                     .font(.headline)
+                if viewModel.videoColorProfile.transfer != .sdr {
+                    Text(viewModel.videoColorProfile.displayLabel)
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.orange.opacity(0.28), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
                 Spacer()
                 if viewModel.aiSettings.isAIEnabled {
                     Text(viewModel.depthEngineLabel)

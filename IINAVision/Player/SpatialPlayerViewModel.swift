@@ -31,6 +31,7 @@ final class SpatialPlayerViewModel {
     var currentURL: URL?
     var videoTitle: String = "尚未載入影片"
     var videoAspectRatio: Float = 16.0 / 9.0
+    var videoColorProfile = VideoColorProfile()
     var isPlaying: Bool = false
     var currentTimeSec: Double = 0.0
     var durationSec: Double = 0.0
@@ -182,6 +183,12 @@ final class SpatialPlayerViewModel {
                 Task { @MainActor [weak self] in
                     guard let self, !self.usingHardware4KEngine, w > 0, h > 0 else { return }
                     self.videoAspectRatio = Float(w) / Float(h)
+                }
+            },
+            onColorProfileUpdate: { [weak self] profile in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.usingHardware4KEngine else { return }
+                    self.videoColorProfile = profile
                 }
             },
             onTracksUpdate: { [weak self] audio, subs, aid, sid in
@@ -421,6 +428,7 @@ final class SpatialPlayerViewModel {
         durationSec = 0
         lastSavedSec = -10.0
         latestDepthFrame = nil
+        videoColorProfile = VideoColorProfile()
         depthEstimator.resetSmoothing()
 
         let savedEntry = WatchHistoryStore.entry(for: activeMediaKey)
