@@ -8,8 +8,7 @@ options:
 
 packages:
   SMBClient:
-    url: https://github.com/kishikawakatsumi/SMBClient.git
-    from: 0.1.0
+    path: Packages/SMBClient
   MPVKit:
     url: https://github.com/mpvkit/MPVKit.git
     from: 1.1.1
