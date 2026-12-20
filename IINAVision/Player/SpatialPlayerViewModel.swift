@@ -50,8 +50,10 @@ final class SpatialPlayerViewModel {
     var requestedWindowScalePreset: Float? = nil
     var aiSettings = AIDepthSettings()
 
-    // Watch history & active media metadata
+    // Watch history, favorites & active media metadata
     var historyItems: [WatchHistoryItem] = []
+    var favoriteFolders: [FavoriteFolder] = []
+    var pendingFavoriteNavigation: FavoriteFolder?
     var statusBanner: String?
     var requestedImmersiveSync: Int = 0
 
@@ -81,6 +83,7 @@ final class SpatialPlayerViewModel {
     init() {
         depthEngineLabel = depthEstimator.engineMode.rawValue
         historyItems = WatchHistoryStore.loadAll()
+        favoriteFolders = FavoriteFolderStore.load()
         bindEngineCallbacks()
         startDepthSamplingLoop()
     }
@@ -348,6 +351,30 @@ final class SpatialPlayerViewModel {
     func clearAllHistory() {
         WatchHistoryStore.clearAll()
         historyItems = []
+    }
+
+    func isFavoriteFolder(serverId: String, remotePath: String) -> Bool {
+        let clean = remotePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let targetId = "\(serverId)::\(clean)"
+        return favoriteFolders.contains { $0.id == targetId }
+    }
+
+    func toggleFavoriteFolder(
+        server: NetworkServer,
+        remotePath: String,
+        displayName: String,
+        isDiskShare: Bool
+    ) {
+        favoriteFolders = FavoriteFolderStore.toggle(
+            server: server,
+            remotePath: remotePath,
+            displayName: displayName,
+            isDiskShare: isDiskShare
+        )
+    }
+
+    func removeFavoriteFolder(_ item: FavoriteFolder) {
+        favoriteFolders = FavoriteFolderStore.remove(id: item.id)
     }
 
     func persistCurrentState() {

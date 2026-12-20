@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 private enum VisionMainTab: Hashable {
     case player
     case network
+    case favorites
     case history
 }
 
@@ -36,6 +37,15 @@ struct ContentView: View {
                 Label("網路串流", systemImage: "externaldrive.connected.to.line.below")
             }
             .tag(VisionMainTab.network)
+
+            FavoritesView(viewModel: viewModel) { favorite in
+                viewModel.pendingFavoriteNavigation = favorite
+                selectedTab = .network
+            }
+            .tabItem {
+                Label("我的最愛", systemImage: "star.fill")
+            }
+            .tag(VisionMainTab.favorites)
 
             WatchHistoryView(viewModel: viewModel) {
                 selectedTab = .player

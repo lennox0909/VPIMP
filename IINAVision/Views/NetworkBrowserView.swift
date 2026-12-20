@@ -11,6 +11,7 @@ struct NetworkBrowserView: View {
     @State private var entries: [RemoteFileItem] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var hasRestoredLastLocation = false
 
     @State private var showServerSheet = false
     @State private var editingServer: NetworkServer?
@@ -26,9 +27,13 @@ struct NetworkBrowserView: View {
                             activeServer = nil
                             entries = []
                             errorMessage = nil
+                            LastNetworkLocationStore.clear()
                         } else {
                             let comps = currentPath.split(separator: "/").dropLast()
                             currentPath = comps.joined(separator: "/")
+                            if let srv = activeServer {
+                                LastNetworkLocationStore.save(serverId: srv.id, remotePath: currentPath)
+                            }
                             Task { await loadCurrentDirectory() }
                         }
                     } label: {
@@ -72,7 +77,26 @@ struct NetworkBrowserView: View {
                         Label("新增伺服器", systemImage: "plus")
                     }
                     .buttonStyle(.borderedProminent)
-                } else {
+                } else if let srv = activeServer {
+                    // Star button for the currently opened folder / disk
+                    if !currentPath.isEmpty {
+                        let isStarred = viewModel.isFavoriteFolder(serverId: srv.id, remotePath: currentPath)
+                        let folderName = currentPath.split(separator: "/").last.map(String.init) ?? srv.name
+                        let isDisk = srv.protocol == .smb && srv.shareName.isEmpty && !currentPath.contains("/")
+                        Button {
+                            viewModel.toggleFavoriteFolder(
+                                server: srv,
+                                remotePath: currentPath,
+                                displayName: folderName,
+                                isDiskShare: isDisk
+                            )
+                        } label: {
+                            Label(isStarred ? "已收藏" : "加入最愛", systemImage: isStarred ? "star.fill" : "star")
+                                .foregroundStyle(isStarred ? .yellow : .primary)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
                     Button {
                         Task { await loadCurrentDirectory() }
                     } label: {
@@ -91,9 +115,26 @@ struct NetworkBrowserView: View {
         .padding(24)
         .onAppear {
             servers = NetworkServerStore.load()
+            if handlePendingFavoriteIfNeeded() {
+                return
+            }
+            if !hasRestoredLastLocation, activeServer == nil {
+                hasRestoredLastLocation = true
+                if let last = LastNetworkLocationStore.load(),
+                   let srv = servers.first(where: { $0.id == last.serverId }) {
+                    discovery.stopScan()
+                    activeServer = srv
+                    currentPath = last.remotePath
+                    Task { await loadCurrentDirectory() }
+                    return
+                }
+            }
             if activeServer == nil && discovery.discovered.isEmpty {
                 discovery.startScan()
             }
+        }
+        .onChange(of: viewModel.pendingFavoriteNavigation) { _, _ in
+            _ = handlePendingFavoriteIfNeeded()
         }
         .onDisappear {
             discovery.stopScan()
@@ -243,6 +284,7 @@ struct NetworkBrowserView: View {
                                 currentPath = server.protocol == .smb
                                     ? server.basePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                                     : ""
+                                LastNetworkLocationStore.save(serverId: server.id, remotePath: currentPath)
                                 Task { await loadCurrentDirectory() }
                             }
                         }
@@ -287,53 +329,101 @@ struct NetworkBrowserView: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 12)], spacing: 12) {
                     ForEach(entries) { entry in
-                        Button {
+                        let isDiskShare = entry.isDirectory && server.protocol == .smb && server.shareName.isEmpty && currentPath.isEmpty
+                        let isStarred = entry.isDirectory && viewModel.isFavoriteFolder(serverId: server.id, remotePath: entry.path)
+
+                        ZStack(alignment: .trailing) {
+                            Button {
+                                if entry.isDirectory {
+                                    currentPath = entry.path
+                                    LastNetworkLocationStore.save(serverId: server.id, remotePath: currentPath)
+                                    Task { await loadCurrentDirectory() }
+                                } else {
+                                    Task {
+                                        isLoading = true
+                                        do {
+                                            try await viewModel.loadNetworkFile(
+                                                server: server,
+                                                remotePath: entry.path,
+                                                fileName: entry.name
+                                            )
+                                            onSwitchToPlayerTab()
+                                        } catch {
+                                            errorMessage = error.localizedDescription
+                                        }
+                                        isLoading = false
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: isDiskShare ? "externaldrive.fill" : (entry.isDirectory ? "folder.fill" : "film"))
+                                        .font(.title2)
+                                        .foregroundStyle(isDiskShare ? .cyan : (entry.isDirectory ? .yellow : .blue))
+                                        .frame(width: 34)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(entry.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        if !entry.isDirectory, entry.sizeBytes > 0 {
+                                            Text(ByteCountFormatter.string(fromByteCount: entry.sizeBytes, countStyle: .file))
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        } else if isDiskShare {
+                                            Text("共享磁碟")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: entry.isDirectory ? 38 : 0)
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                            }
+                            .buttonStyle(.plain)
+                            .hoverEffect(.highlight)
+
                             if entry.isDirectory {
-                                currentPath = entry.path
-                                Task { await loadCurrentDirectory() }
-                            } else {
-                                Task {
-                                    isLoading = true
-                                    do {
-                                        try await viewModel.loadNetworkFile(
-                                            server: server,
-                                            remotePath: entry.path,
-                                            fileName: entry.name
-                                        )
-                                        onSwitchToPlayerTab()
-                                    } catch {
-                                        errorMessage = error.localizedDescription
-                                    }
-                                    isLoading = false
+                                Button {
+                                    viewModel.toggleFavoriteFolder(
+                                        server: server,
+                                        remotePath: entry.path,
+                                        displayName: entry.name,
+                                        isDiskShare: isDiskShare
+                                    )
+                                } label: {
+                                    Image(systemName: isStarred ? "star.fill" : "star")
+                                        .font(.title3)
+                                        .foregroundStyle(isStarred ? .yellow : .secondary)
+                                        .padding(10)
                                 }
+                                .buttonStyle(.borderless)
+                                .padding(.trailing, 4)
                             }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: entry.isDirectory ? "folder.fill" : "film")
-                                    .font(.title2)
-                                    .foregroundStyle(entry.isDirectory ? .yellow : .blue)
-                                    .frame(width: 34)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(entry.name)
-                                        .font(.subheadline.weight(.medium))
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    if !entry.isDirectory, entry.sizeBytes > 0 {
-                                        Text(ByteCountFormatter.string(fromByteCount: entry.sizeBytes, countStyle: .file))
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Spacer()
-                            }
-                            .padding(14)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
         }
+    }
+
+    @discardableResult
+    private func handlePendingFavoriteIfNeeded() -> Bool {
+        guard let fav = viewModel.pendingFavoriteNavigation else { return false }
+        viewModel.pendingFavoriteNavigation = nil
+        servers = NetworkServerStore.load()
+        guard let srv = servers.first(where: { $0.id == fav.serverId }) else {
+            errorMessage = "找不到此最愛對應的伺服器「\(fav.serverName)」（可能已被刪除）。"
+            return false
+        }
+        discovery.stopScan()
+        hasRestoredLastLocation = true
+        activeServer = srv
+        currentPath = fav.remotePath
+        LastNetworkLocationStore.save(serverId: srv.id, remotePath: currentPath)
+        Task { await loadCurrentDirectory() }
+        return true
     }
 
     private func loadCurrentDirectory() async {

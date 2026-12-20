@@ -113,3 +113,106 @@ enum NetworkServerStore {
         return list
     }
 }
+
+// MARK: - Last Browsed Network Location Persistence
+
+struct LastNetworkLocation: Codable, Equatable {
+    let serverId: String
+    let remotePath: String
+}
+
+@MainActor
+enum LastNetworkLocationStore {
+    private static let key = "io.iina.vision.last_network_location.v1"
+
+    static func load() -> LastNetworkLocation? {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let loc = try? JSONDecoder().decode(LastNetworkLocation.self, from: data) else {
+            return nil
+        }
+        return loc
+    }
+
+    static func save(serverId: String, remotePath: String) {
+        let loc = LastNetworkLocation(serverId: serverId, remotePath: remotePath)
+        if let data = try? JSONEncoder().encode(loc) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
+// MARK: - Favorite Network Disks & Folders
+
+struct FavoriteFolder: Identifiable, Codable, Equatable, Hashable {
+    var id: String { "\(serverId)::\(remotePath)" }
+    let serverId: String
+    var serverName: String
+    var `protocol`: NetworkProtocol
+    let remotePath: String
+    var displayName: String
+    var isDiskShare: Bool
+    var addedAt: Date
+}
+
+@MainActor
+enum FavoriteFolderStore {
+    private static let key = "io.iina.vision.favorite_folders.v1"
+
+    static func load() -> [FavoriteFolder] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let items = try? JSONDecoder().decode([FavoriteFolder].self, from: data) else {
+            return []
+        }
+        return items.sorted { $0.addedAt > $1.addedAt }
+    }
+
+    static func isFavorite(serverId: String, remotePath: String) -> Bool {
+        let targetId = "\(serverId)::\(remotePath)"
+        return load().contains { $0.id == targetId }
+    }
+
+    @discardableResult
+    static func toggle(
+        server: NetworkServer,
+        remotePath: String,
+        displayName: String,
+        isDiskShare: Bool
+    ) -> [FavoriteFolder] {
+        let cleanPath = remotePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let targetId = "\(server.id)::\(cleanPath)"
+        var list = load()
+        if let idx = list.firstIndex(where: { $0.id == targetId }) {
+            list.remove(at: idx)
+        } else {
+            let item = FavoriteFolder(
+                serverId: server.id,
+                serverName: server.name,
+                protocol: server.protocol,
+                remotePath: cleanPath,
+                displayName: displayName.isEmpty ? server.name : displayName,
+                isDiskShare: isDiskShare,
+                addedAt: Date()
+            )
+            list.insert(item, at: 0)
+        }
+        save(list)
+        return list
+    }
+
+    @discardableResult
+    static func remove(id: String) -> [FavoriteFolder] {
+        let list = load().filter { $0.id != id }
+        save(list)
+        return list
+    }
+
+    private static func save(_ list: [FavoriteFolder]) {
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
