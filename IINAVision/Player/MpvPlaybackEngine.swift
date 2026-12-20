@@ -747,9 +747,9 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     }
 
     private func renderNextFrame() {
-        defer {
-            frameState.withLock { $0.renderScheduled = false }
-        }
+        // Clear `renderScheduled` BEFORE calling `mpv_render_context_update` so any wakeup arriving
+        // during `mpv_render_context_render` is NEVER dropped (prevents permanent 0 fps freeze).
+        frameState.withLock { $0.renderScheduled = false }
 
         guard let rc = renderContext else { return }
         let flags = mpv_render_context_update(rc)

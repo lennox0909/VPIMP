@@ -65,29 +65,27 @@ private actor PersistentSmbFileHandle {
 
     func read(offset: UInt64, length: UInt32, generation: UInt64?) async throws -> Data? {
         if let gen = generation, gen != activeGeneration { return nil }
+        guard length > 0 else { return Data() }
 
-        // Instant RAM hit for repeated MKV/MP4 head (EBML/ftyp) or tail (Cues/moov) metadata probes
-        if let head = headCache, offset < UInt64(head.count) {
+        // Only serve from RAM cache when the ENTIRE requested [offset, offset+length) range is covered
+        // so we NEVER return a short slice that desynchronizes `nextOffset` in pipelined streaming!
+        if let head = headCache,
+           offset <= UInt64(head.count),
+           offset + UInt64(length) <= UInt64(head.count) {
             let start = Int(offset)
-            let end = min(head.count, start + Int(length))
-            if end > start {
-                return Data(head[start..<end])
-            }
+            return Data(head[start..<(start + Int(length))])
         }
-        if let tail = tailCache, offset >= tail.offset {
+        if let tail = tailCache,
+           offset >= tail.offset,
+           offset + UInt64(length) <= tail.offset + UInt64(tail.data.count) {
             let relStart = Int(offset - tail.offset)
-            if relStart < tail.data.count {
-                let relEnd = min(tail.data.count, relStart + Int(length))
-                if relEnd > relStart {
-                    return Data(tail.data[relStart..<relEnd])
-                }
-            }
+            return Data(tail.data[relStart..<(relStart + Int(length))])
         }
 
         do {
             let (activeReader, totalSize) = try await ensureOpened()
             if let gen = generation, gen != activeGeneration { return nil }
-            let chunk = try await activeReader.read(offset: offset, length: length)
+            let chunk = try await readExact(reader: activeReader, offset: offset, length: length, totalSize: totalSize)
             cacheMetadataRegionIfApplicable(chunk: chunk, offset: offset, totalSize: totalSize)
             return chunk
         } catch {
@@ -96,10 +94,34 @@ private actor PersistentSmbFileHandle {
             if let gen = generation, gen != activeGeneration { return nil }
             let (reopenedReader, totalSize) = try await ensureOpened()
             if let gen = generation, gen != activeGeneration { return nil }
-            let chunk = try await reopenedReader.read(offset: offset, length: length)
+            let chunk = try await readExact(reader: reopenedReader, offset: offset, length: length, totalSize: totalSize)
             cacheMetadataRegionIfApplicable(chunk: chunk, offset: offset, totalSize: totalSize)
             return chunk
         }
+    }
+
+    /// Reads the exact requested byte count (up to true EOF) so pipelined offsets can never skip bytes.
+    private func readExact(reader: FileReader, offset: UInt64, length: UInt32, totalSize: Int64) async throws -> Data {
+        guard Int64(offset) < totalSize else { return Data() }
+        let expected = Int(min(Int64(length), totalSize - Int64(offset)))
+        guard expected > 0 else { return Data() }
+
+        let first = try await reader.read(offset: offset, length: UInt32(expected))
+        if first.count >= expected || first.isEmpty {
+            return first
+        }
+
+        var combined = Data()
+        combined.reserveCapacity(expected)
+        combined.append(first)
+        while combined.count < expected {
+            let nextOff = offset + UInt64(combined.count)
+            let rem = UInt32(expected - combined.count)
+            let more = try await reader.read(offset: nextOff, length: rem)
+            if more.isEmpty { break }
+            combined.append(more)
+        }
+        return combined
     }
 
     private func cacheMetadataRegionIfApplicable(chunk: Data, offset: UInt64, totalSize: Int64) {
