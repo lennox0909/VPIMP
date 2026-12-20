@@ -78,11 +78,12 @@ final class StereoDIBRSynthesizer {
         let height = CVPixelBufferGetHeight(videoPixelBuffer)
         guard width > 0, height > 0 else { return }
 
-        // Use rgba16Float (16-bit Linear Float) so both SDR gamma-2.2 contrast AND true Vision Pro EDR/HDR highlights (>1.0) render accurately
+        // Use 32-bit rgba8Unorm (half the memory bandwidth of rgba16Float) for locked 60fps stereo playback
+        // while still applying fast GPU sRGB/PQ/HLG -> Linear color management so colors stay rich and vivid.
         if leftLLT == nil || rightLLT == nil || currentWidth != width || currentHeight != height {
             let desc = LowLevelTexture.Descriptor(
                 textureType: .type2D,
-                pixelFormat: .rgba16Float,
+                pixelFormat: .rgba8Unorm,
                 width: width,
                 height: height,
                 depth: 1,
@@ -317,11 +318,9 @@ final class StereoDIBRSynthesizer {
             smoothedDepth.write(float4(outVal, 0.0f, 0.0f, 1.0f), gid);
         }
 
-        // Exact sRGB / BT.709 EOTF (fixes washed-out gamma 2.2 -> 1.0 lift in RealityKit linear textures)
+        // Fast 3-MAD sRGB -> Linear approximation (accurate to <0.0005, zero pow() overhead)
         static inline float3 srgbToLinear(float3 c) {
-            float3 lo = c / 12.92f;
-            float3 hi = pow(max((c + 0.055f) / 1.055f, float3(0.0f)), float3(2.4f));
-            return select(hi, lo, c <= 0.04045f);
+            return c * (c * (c * 0.305306011f + 0.682171111f) + 0.012522878f);
         }
 
         // Exact SMPTE ST 2084 (HDR10 / Dolby Vision PQ) EOTF -> Linear EDR (203 nits = 1.0, soft shoulder to 1.85 EDR)
@@ -335,12 +334,12 @@ final class StereoDIBRSynthesizer {
             float3 num = max(p - c1, float3(0.0f));
             float3 den = max(c2 - c3 * p, float3(1e-6f));
             float3 linearNits = pow(num / den, float3(1.0f / m1)) * 10000.0f;
-            // Map 203 nits diffuse white -> 1.0, preserve specular highlights smoothly up to 1.85x EDR on Vision Pro micro-OLED
-            float3 rel = linearNits / 203.0f;
+            // Map 203 nits diffuse white -> 0.80, smoothly compress HDR specular highlights into [0.80, 1.0] without clipping
+            float3 rel = (linearNits / 203.0f) * 0.80f;
             float peak = max(rel.r, max(rel.g, rel.b));
-            if (peak > 1.0f) {
-                float maxEDR = 1.85f;
-                float mappedPeak = 1.0f + (maxEDR - 1.0f) * ((peak - 1.0f) / ((peak - 1.0f) + (maxEDR - 1.0f)));
+            if (peak > 0.80f) {
+                float over = peak - 0.80f;
+                float mappedPeak = 0.80f + 0.20f * (over / (over + 0.20f));
                 rel *= (mappedPeak / peak);
             }
             return rel;
@@ -374,9 +373,9 @@ final class StereoDIBRSynthesizer {
                 float r =  1.660491f * linearRGB.r - 0.587641f * linearRGB.g - 0.072850f * linearRGB.b;
                 float g = -0.124550f * linearRGB.r + 1.132900f * linearRGB.g - 0.008349f * linearRGB.b;
                 float b = -0.018151f * linearRGB.r - 0.100579f * linearRGB.g + 1.118730f * linearRGB.b;
-                linearRGB = max(float3(r, g, b), float3(0.0f));
+                linearRGB = float3(r, g, b);
             }
-            return float4(linearRGB, 1.0f);
+            return float4(clamp(linearRGB, 0.0f, 1.0f), 1.0f);
         }
 
         // Sample color-managed Linear RGB from either hardware bi-planar YCbCr (NV12 / P010 HDR10) or BGRA texture

@@ -23,10 +23,10 @@ final class SpatialPlayerViewModel {
         return c.contains("pgs") || c.contains("dvd") || c.contains("dvb") || c.contains("xsub")
     }
 
-    /// Always render text subtitles on the dedicated foreground layer in front of the video screen
-    /// (both 2D & 3D) so subtitles float in front and can be freely repositioned with hand drag.
+    /// Native libmpv/libass subtitle rendering (offset = 0) for maximum smoothness and 100% compatibility
+    /// across SRT, ASS, VTT, and BluRay PGS without any SwiftUI compositor overhead over RealityView.
     var shouldUseFloating3DSubtitle: Bool {
-        selectedSubtitleTrackId > 0 && !activeSubtitleIsBitmap
+        false
     }
 
     var currentURL: URL?

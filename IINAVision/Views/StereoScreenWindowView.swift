@@ -140,10 +140,6 @@ struct StereoScreenWindowView: View {
                     lastProxySize = proxy.size
                 }
             }
-
-            // Isolated foreground 3D subtitle layer: completely decoupled from StereoScreenWindowView.body
-            // so subtitle text changes & finger dragging NEVER re-evaluate RealityView or cause frame drops.
-            FloatingSubtitleOverlay(viewModel: viewModel)
         }
         .ignoresSafeArea()
         .preferredSurroundingsEffect(viewModel.aiSettings.dimSurroundings ? .systemDark : nil)
@@ -257,29 +253,5 @@ struct StereoScreenWindowView: View {
         descriptor.textureCoordinates = MeshBuffer(uvs)
         descriptor.primitives = .triangles(indices)
         return (try? MeshResource.generate(from: [descriptor])) ?? MeshResource.generatePlane(width: 1.0, height: 1.0)
-    }
-}
-
-/// Ultra-lightweight, zero-offset (`z = 0`), non-interactive subtitle overlay isolated from `RealityView`.
-/// Avoids GeometryReader, 3D depth offset layers, hover effects, and drag gestures so video playback stays rock-solid.
-private struct FloatingSubtitleOverlay: View {
-    let viewModel: SpatialPlayerViewModel
-
-    var body: some View {
-        let isVisible = viewModel.shouldUseFloating3DSubtitle && !viewModel.floatingSubtitleText.isEmpty
-        VStack {
-            Spacer()
-            Text(viewModel.floatingSubtitleText.isEmpty ? " " : viewModel.floatingSubtitleText)
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-                .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 48)
-                .padding(.bottom, 54)
-                .opacity(isVisible ? 1 : 0)
-        }
-        .allowsHitTesting(false)
     }
 }
