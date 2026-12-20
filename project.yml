@@ -7,8 +7,6 @@ options:
   createIntermediateGroups: true
 
 packages:
-  SMBClient:
-    path: Packages/SMBClient
   MPVKit:
     url: https://github.com/mpvkit/MPVKit.git
     from: 1.1.1
@@ -22,6 +20,21 @@ settings:
     CURRENT_PROJECT_VERSION: "2"
 
 targets:
+  SMBClient:
+    type: library.static
+    platform: visionOS
+    deploymentTarget: "2.0"
+    sources:
+      - path: Packages/SMBClient/Sources/SMBClient
+    settings:
+      base:
+        PRODUCT_NAME: SMBClient
+        PRODUCT_MODULE_NAME: SMBClient
+        SWIFT_VERSION: "5.9"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        SUPPORTED_PLATFORMS: "xros xrsimulator"
+        TARGETED_DEVICE_FAMILY: "7"
+
   IINAVision:
     type: application
     platform: visionOS
@@ -58,7 +71,7 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         ENABLE_PREVIEWS: true
     dependencies:
-      - package: SMBClient
+      - target: SMBClient
       - package: MPVKit
       - sdk: SwiftUI.framework
       - sdk: RealityKit.framework
