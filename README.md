@@ -1,6 +1,6 @@
-# IINA-Leno（VPIMP）— Apple Vision Pro AI 即時 2D 轉 3D 空間影音播放器
+# Vision Pro Immersive Media Player（VPIMP）— Apple Vision Pro AI 即時 2D 轉 3D 空間影音播放器
 
-**VPIMP（IINA-Leno for visionOS）** 是一款專為 **Apple Vision Pro（visionOS 2.0+）** 打造的次世代空間媒體播放器。內建 **libmpv + FFmpeg** 全格式解碼核心、**Apple Neural Engine 即時 AI 單目深度估計**與 **Metal GPU 逐像素雙眼立體著色器（Stereo DIBR）**，無須預先轉檔即可將任何一般 2D 影片（包含 1080p / 4K 藍光 MKV、Dolby TrueHD 7.1 Atmos、DTS）即時轉換為具真實雙眼視差的立體 3D 巨幕，並完整相容 visionOS 原生系統環境（如月球、胡德山）與右上角 Digital Crown 旋鈕沉浸度調整。
+**VPIMP（Vision Pro Immersive Media Player）** 是一款專為 **Apple Vision Pro（visionOS 2.0+）** 打造的次世代空間媒體播放器。內建 **libmpv + FFmpeg** 全格式解碼核心、**Apple Neural Engine 即時 AI 單目深度估計**與 **Metal GPU 逐像素雙眼立體著色器（Stereo DIBR）**，無須預先轉檔即可將任何一般 2D 影片（包含 1080p / 4K 藍光 MKV、Dolby TrueHD 7.1 Atmos、DTS）即時轉換為具真實雙眼視差的立體 3D 巨幕，並完整相容 visionOS 原生系統環境（如月球、胡德山）與右上角 Digital Crown 旋鈕沉浸度調整。
 
 ---
 
