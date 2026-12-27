@@ -50,20 +50,12 @@ final class SpatialPlayerViewModel {
     var viewingMode: SpatialViewingMode = .aiStereo3D
     var isStereoWindowOpen: Bool = false
     var isControlWindowOpen: Bool = true
+    /// True when the user intentionally hid the main library window to watch on the giant screen with its bottom ornament.
+    var isMainWindowMinimizedForCinema: Bool = false
     var isSwitchingDisplaySurface: Bool = false
     var requestedWindowScalePreset: Float? = nil
     var aiSettings = AIDepthSettings()
-    var keepControlBehindVideo: Bool = UserDefaults.standard.bool(forKey: "io.iina.vision.keep_control_behind_video") {
-        didSet {
-            UserDefaults.standard.set(keepControlBehindVideo, forKey: "io.iina.vision.keep_control_behind_video")
-        }
-    }
     weak var playbackWindowScene: UIWindowScene?
-
-    func bringVideoWindowToFront() {
-        guard let session = playbackWindowScene?.session else { return }
-        UIApplication.shared.requestSceneSessionActivation(session, userActivity: nil, options: nil, errorHandler: nil)
-    }
 
     // Watch history, favorites & active media metadata
     var historyItems: [WatchHistoryItem] = []

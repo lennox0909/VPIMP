@@ -115,18 +115,6 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
         .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
         .animation(.easeInOut(duration: 0.25), value: isPlayingNow)
-        .onChange(of: viewModel.keepControlBehindVideo) { _, enabled in
-            if enabled, isPlayingNow {
-                viewModel.bringVideoWindowToFront()
-            }
-        }
-        .onChange(of: viewModel.isStereoWindowOpen) { _, isOpen in
-            if isOpen, viewModel.keepControlBehindVideo {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    viewModel.bringVideoWindowToFront()
-                }
-            }
-        }
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
             syncDisplaySurface()
         }
@@ -138,20 +126,26 @@ struct ContentView: View {
         }
         .onAppear {
             viewModel.isControlWindowOpen = true
+            viewModel.isMainWindowMinimizedForCinema = false
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
                 viewModel.isControlWindowOpen = false
-                viewModel.stopPlaybackAndSave()
-                dismissWindow(id: IINAVisionApp.stereoWindowID)
+                if !viewModel.isMainWindowMinimizedForCinema {
+                    viewModel.stopPlaybackAndSave()
+                    dismissWindow(id: IINAVisionApp.stereoWindowID)
+                }
             } else if newPhase == .active {
                 viewModel.isControlWindowOpen = true
+                viewModel.isMainWindowMinimizedForCinema = false
             }
         }
         .onDisappear {
             viewModel.isControlWindowOpen = false
-            viewModel.stopPlaybackAndSave()
-            dismissWindow(id: IINAVisionApp.stereoWindowID)
+            if !viewModel.isMainWindowMinimizedForCinema {
+                viewModel.stopPlaybackAndSave()
+                dismissWindow(id: IINAVisionApp.stereoWindowID)
+            }
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -494,18 +488,19 @@ struct ContentView: View {
                 }
             }
 
-            Divider()
-
-            Toggle(isOn: $viewModel.keepControlBehindVideo) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("播放時保持在影片後方")
-                        .font(.subheadline)
-                    Text("將影片畫面置於最前方，點選控制介面時也不會覆蓋影片")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+            if isPlayingNow {
+                Divider()
+                Button {
+                    showAppearancePopover = false
+                    viewModel.isMainWindowMinimizedForCinema = true
+                    dismissWindow(id: IINAVisionApp.mainWindowID)
+                } label: {
+                    Label("收合主視窗（使用影片底部控制列）", systemImage: "rectangle.compress.vertical")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
-            .toggleStyle(.switch)
         }
         .padding(18)
         .frame(width: 310)
@@ -522,7 +517,7 @@ struct ContentView: View {
 /// Isolated timeline view so periodic playback time updates only re-render the slider,
 /// never invalidating the parent ContentView or flickering open Audio/Subtitle/Speed menus.
 /// Only commits a single seek when the user finishes dragging so SMB/libmpv never queues dozens of seeks.
-private struct PlaybackTimelineBar: View {
+struct PlaybackTimelineBar: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @State private var isScrubbing = false
     @State private var scrubTimeSec: Double = 0
