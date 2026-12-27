@@ -83,7 +83,9 @@ struct StereoScreenWindowView: View {
                     let entity = ModelEntity(mesh: mesh, materials: [initialMat])
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                    entity.scale = SIMD3<Float>(fit.width, fit.height, fit.width)
+                    let zOffset: Float = initialMode == .immersiveCinema ? (0.05 * fit.width) : 0.0
+                    entity.scale = SIMD3<Float>(fit.width, fit.height, initialMode == .immersiveCinema ? fit.width : 1.0)
+                    entity.position = SIMD3<Float>(bounds.center.x, bounds.center.y, bounds.min.z + zOffset)
 
                     content.add(entity)
                     self.screenEntity = entity
@@ -125,7 +127,9 @@ struct StereoScreenWindowView: View {
 
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                    entity.scale = SIMD3<Float>(fit.width, fit.height, fit.width)
+                    let zOffset: Float = currentMode == .immersiveCinema ? (0.05 * fit.width) : 0.0
+                    entity.scale = SIMD3<Float>(fit.width, fit.height, currentMode == .immersiveCinema ? fit.width : 1.0)
+                    entity.position = SIMD3<Float>(bounds.center.x, bounds.center.y, bounds.min.z + zOffset)
                 }
                 .onChange(of: proxy.size) { _, newSize in
                     lastProxySize = newSize
