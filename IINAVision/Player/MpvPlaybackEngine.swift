@@ -77,12 +77,16 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     // Remember active media & user selections so switching 2D GPU <-> 3D RealityKit resumes seamlessly
     private var currentTargetURL: String?
     private var currentHttpHeaders: [String: String] = [:]
+    private var currentExternalAudioURL: String?
+    private var pendingExternalAudioToAttach: String?
     private var lastKnownTimeSec: Double = 0.0
     private var desiredRate: Float = 1.0
     private var desiredPaused: Bool = false
     private var desiredAudioTrackId: Int?
     private var desiredSubtitleTrackId: Int?
     private var lastBurnInVisible: Bool?
+    private var maxRenderWidth: Double = 3840.0
+    private var maxRenderHeight: Double = 2160.0
 
     private let mpvQueue = DispatchQueue(label: "io.iina.vision.mpv.cmd", qos: .userInitiated)
     private let renderQueue = DispatchQueue(label: "io.iina.vision.mpv.render", qos: .userInteractive)
@@ -108,6 +112,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     init() {
         configureAudioSession()
+        AppLogger.shared.onLogLevelChanged = { [weak self] newLevel in
+            self?.mpvQueue.async { [weak self] in
+                guard let mpv = self?.mpv else { return }
+                mpv_request_log_messages(mpv, newLevel.mpvLogLevel)
+            }
+        }
     }
 
     deinit {
@@ -215,7 +225,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     // MARK: - Playback Controls
 
-    func load(urlString: String, httpHeaders: [String: String] = [:], startPositionSec: Double = 0.0) {
+    func load(
+        urlString: String,
+        httpHeaders: [String: String] = [:],
+        externalAudioURL: String? = nil,
+        startPositionSec: Double = 0.0
+    ) {
         // Clear previous video's pixel buffer dimensions so the new video never inherits the old aspect ratio
         frameState.withLock { state in
             state.width = 0
@@ -229,6 +244,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             guard let self else { return }
             self.currentTargetURL = urlString
             self.currentHttpHeaders = httpHeaders
+            self.currentExternalAudioURL = externalAudioURL
             self.lastKnownTimeSec = startPositionSec
             self.desiredPaused = false
             self.desiredAudioTrackId = nil
@@ -244,7 +260,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                 }
             }
 
-            self.issueLoadLocked(urlString: urlString, httpHeaders: httpHeaders, startSec: startPositionSec)
+            self.issueLoadLocked(
+                urlString: urlString,
+                httpHeaders: httpHeaders,
+                externalAudioURL: externalAudioURL,
+                startSec: startPositionSec
+            )
         }
     }
 
@@ -279,6 +300,21 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
+    /// Updates the maximum render resolution cap (e.g. 3840×2160 for native 4K UHD) live without restarting playback.
+    func setMaxRenderResolution(width: Int, height: Int) {
+        mpvQueue.async { [weak self] in
+            guard let self else { return }
+            let w = Double(max(640, width))
+            let h = Double(max(360, height))
+            if self.maxRenderWidth == w && self.maxRenderHeight == h { return }
+            self.maxRenderWidth = w
+            self.maxRenderHeight = h
+            if let mpv = self.mpv {
+                self.refreshVideoDimensions(handle: mpv)
+            }
+        }
+    }
+
     func selectAudioTrack(_ trackId: Int) {
         mpvQueue.async { [weak self] in
             guard let self else { return }
@@ -294,6 +330,15 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             self.desiredSubtitleTrackId = trackId
             guard let mpv = self.mpv else { return }
             mpv_set_property_string(mpv, "sid", trackId <= 0 ? "no" : "\(trackId)")
+        }
+    }
+
+    func addExternalAudio(urlString: String, select: Bool = true) {
+        mpvQueue.async { [weak self] in
+            guard let self, let mpv = self.mpv else { return }
+            self.currentExternalAudioURL = urlString
+            self.command(["audio-add", urlString, select ? "select" : "auto"])
+            self.refreshTrackList(handle: mpv)
         }
     }
 
@@ -502,6 +547,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             }
         }
 
+        mpv_request_log_messages(handle, AppLogger.shared.logLevel.mpvLogLevel)
         mpv_observe_property(handle, 1, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 2, "duration", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 3, "pause", MPV_FORMAT_FLAG)
@@ -522,7 +568,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }, wakeupCtx)
 
         if let url = currentTargetURL {
-            issueLoadLocked(urlString: url, httpHeaders: currentHttpHeaders, startSec: lastKnownTimeSec)
+            issueLoadLocked(
+                urlString: url,
+                httpHeaders: currentHttpHeaders,
+                externalAudioURL: currentExternalAudioURL,
+                startSec: lastKnownTimeSec
+            )
         }
     }
 
@@ -542,14 +593,35 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    private func issueLoadLocked(urlString: String, httpHeaders: [String: String], startSec: Double) {
+    private func issueLoadLocked(
+        urlString: String,
+        httpHeaders: [String: String],
+        externalAudioURL: String? = nil,
+        startSec: Double
+    ) {
         guard let mpv else { return }
-        if httpHeaders.isEmpty {
+        // Set User-Agent via dedicated `user-agent` option so commas inside UA strings (e.g. "iPhone16,2")
+        // are NEVER split by libmpv's comma-delimited `http-header-fields` parser!
+        var otherHeaders: [String: String] = [:]
+        var customUA: String? = nil
+        for (k, v) in httpHeaders {
+            if k.lowercased() == "user-agent" {
+                customUA = v
+            } else {
+                otherHeaders[k] = v
+            }
+        }
+        mpv_set_option_string(mpv, "user-agent", customUA ?? "libmpv")
+        if otherHeaders.isEmpty {
             mpv_set_option_string(mpv, "http-header-fields", "")
         } else {
-            let joined = httpHeaders.map { "\($0.key): \($0.value)" }.joined(separator: ",")
+            let joined = otherHeaders.map { "\($0.key): \($0.value)" }.joined(separator: ",")
             mpv_set_option_string(mpv, "http-header-fields", joined)
         }
+        // Always clear `audio-files` here; external HTTPS audio tracks are attached via `audio-add`
+        // in MPV_EVENT_FILE_LOADED because `audio-files` splits POSIX paths on `:` (breaking "https://")!
+        mpv_set_option_string(mpv, "audio-files", "")
+        self.pendingExternalAudioToAttach = externalAudioURL
 
         // Dedicated smoothness profile for WMV / ASF (VC-1 / WMV3 software-decoded streams)
         let cleanPath = urlString.components(separatedBy: "?").first?.lowercased() ?? urlString.lowercased()
@@ -591,6 +663,11 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
         switch event.event_id {
         case MPV_EVENT_FILE_LOADED:
+            // Attach separate HTTPS audio track (e.g. YouTube 4K adaptive audio) via `audio-add`
+            if let extAudio = pendingExternalAudioToAttach, !extAudio.isEmpty {
+                pendingExternalAudioToAttach = nil
+                command(["audio-add", extAudio, "select"])
+            }
             // Re-apply user-selected audio/subtitle tracks & speed after 2D <-> 3D backend switch
             if let aid = desiredAudioTrackId {
                 mpv_set_property_string(handle, "aid", aid <= 0 ? "no" : "\(aid)")
@@ -608,10 +685,29 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             refreshTrackList(handle: handle)
             cbs.onFileLoaded?()
 
+        case MPV_EVENT_LOG_MESSAGE:
+            if let logPtr = event.data?.assumingMemoryBound(to: mpv_event_log_message.self).pointee {
+                let prefix = logPtr.prefix.map { String(cString: $0) } ?? "mpv"
+                let text = logPtr.text.map { String(cString: $0) } ?? ""
+                let mappedLevel: AppLogLevel
+                switch logPtr.log_level {
+                case MPV_LOG_LEVEL_FATAL, MPV_LOG_LEVEL_ERROR:
+                    mappedLevel = .error
+                case MPV_LOG_LEVEL_WARN:
+                    mappedLevel = .warning
+                case MPV_LOG_LEVEL_INFO:
+                    mappedLevel = .debug
+                default:
+                    mappedLevel = .verbose
+                }
+                AppLogger.shared.log(mappedLevel, category: "mpv/\(prefix)", text)
+            }
+
         case MPV_EVENT_END_FILE:
             if let data = event.data?.assumingMemoryBound(to: mpv_event_end_file.self).pointee {
                 if data.reason == MPV_END_FILE_REASON_ERROR {
                     let msg = String(cString: mpv_error_string(data.error))
+                    AppLogger.shared.log(.error, category: "MPV", "播放失敗：\(msg)")
                     cbs.onError?("無法播放影片：\(msg)")
                 }
             }
@@ -675,9 +771,9 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             displayAspect = mpvAspect
         }
 
-        // Native 1080p Full HD render target matching the exact display aspect ratio
-        let maxW = 1920.0
-        let maxH = 1080.0
+        // Native up-to-4K UHD render target matching the exact display aspect ratio (1:1 for 4K sources)
+        let maxW = maxRenderWidth
+        let maxH = maxRenderHeight
         let baseH = Double(dh)
         let baseW = baseH * displayAspect
         let scale = min(1.0, min(maxW / baseW, maxH / baseH))
@@ -880,8 +976,9 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             kCVPixelBufferIOSurfacePropertiesKey: [:]
         ]
         var result: [SendablePixelBuffer] = []
-        // 5-buffer ring avoids lock contention between mpv render, RealityKit blit, and Core ML depth
-        for _ in 0..<5 {
+        // 3 buffers for 4K UHD (~99 MB) to keep RAM lean, 5 buffers for <= 2K to avoid lock contention
+        let ringCount = width > 2560 ? 3 : 5
+        for _ in 0..<ringCount {
             var pb: CVPixelBuffer?
             if CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb) == kCVReturnSuccess,
                let pb {

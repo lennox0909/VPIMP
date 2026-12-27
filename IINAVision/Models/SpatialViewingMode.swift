@@ -2,41 +2,58 @@ import Foundation
 
 enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
     case aiStereo3D = "平面巨幕"
-    case immersiveCinema = "弧形巨幕"
 
     var id: String { rawValue }
 
     var systemImage: String {
-        switch self {
-        case .aiStereo3D: return "rectangle.inset.filled"
-        case .immersiveCinema: return "pano"
-        }
+        "rectangle.inset.filled"
     }
 
     var subtitle: String {
+        "懸浮電影院平面巨幕（支援原生月球環境與手指拖拉縮放）"
+    }
+
+    init(from decoder: Decoder) throws {
+        _ = try? decoder.singleValueContainer().decode(String.self)
+        self = .aiStereo3D
+    }
+}
+
+enum PlaybackResolutionCap: String, CaseIterable, Identifiable, Codable {
+    case uhd4K = "4K 原畫"
+    case qhd2K = "2K"
+    case fhd1080p = "1080p"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
         switch self {
-        case .aiStereo3D: return "懸浮電影院平面巨幕（支援原生月球環境與手指拖拉縮放）"
-        case .immersiveCinema: return "暗房弧形 IMAX 巨幕（支援手指拖移位置與雙手縮放）"
+        case .uhd4K: return "4K"
+        case .qhd2K: return "2K"
+        case .fhd1080p: return "1080p"
         }
     }
 
-    var usesImmersiveSpace: Bool { true }
+    var maxWidth: Int {
+        switch self {
+        case .uhd4K: return 3840
+        case .qhd2K: return 2560
+        case .fhd1080p: return 1920
+        }
+    }
 
-    init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        switch raw {
-        case "平面巨幕", "AI 3D 立體", "標準 2D 視窗":
-            self = .aiStereo3D
-        case "弧形巨幕", "AI 弧形巨幕", "180° 沉浸", "AI 180° 沉浸":
-            self = .immersiveCinema
-        default:
-            self = .aiStereo3D
+    var maxHeight: Int {
+        switch self {
+        case .uhd4K: return 2160
+        case .qhd2K: return 1440
+        case .fhd1080p: return 1080
         }
     }
 }
 
 struct AIDepthSettings: Equatable, Codable {
     var isAIEnabled: Bool = true
+    var resolutionCap: PlaybackResolutionCap = .uhd4K
     var depthStrength: Float = 0.65       // 0.0 ... 1.0 (true binocular 3D relief)
     var convergence: Float = 0.42         // 0.0 ... 1.0 (zero-parallax depth plane)
     var temporalSmoothing: Float = 0.25   // 0.0 ... 0.90 (low-latency anti-flicker)
@@ -55,6 +72,7 @@ struct AIDepthSettings: Equatable, Codable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         isAIEnabled = try c.decodeIfPresent(Bool.self, forKey: .isAIEnabled) ?? true
+        resolutionCap = try c.decodeIfPresent(PlaybackResolutionCap.self, forKey: .resolutionCap) ?? .uhd4K
         depthStrength = try c.decodeIfPresent(Float.self, forKey: .depthStrength) ?? 0.65
         convergence = try c.decodeIfPresent(Float.self, forKey: .convergence) ?? 0.42
         temporalSmoothing = try c.decodeIfPresent(Float.self, forKey: .temporalSmoothing) ?? 0.25

@@ -32,6 +32,8 @@ final class SpatialPlayerViewModel {
     var currentURL: URL?
     var videoTitle: String = "尚未載入影片"
     var videoAspectRatio: Float = 16.0 / 9.0
+    var renderPixelWidth: Int = 0
+    var renderPixelHeight: Int = 0
     var videoColorProfile = VideoColorProfile()
     var isPlaying: Bool = false
     var currentTimeSec: Double = 0.0
@@ -45,7 +47,6 @@ final class SpatialPlayerViewModel {
     var selectedSubtitleTrackId: Int = 0
 
     var viewingMode: SpatialViewingMode = .aiStereo3D
-    var isImmersiveSpaceOpen: Bool = false
     var isStereoWindowOpen: Bool = false
     var isControlWindowOpen: Bool = true
     var isSwitchingDisplaySurface: Bool = false
@@ -84,6 +85,7 @@ final class SpatialPlayerViewModel {
 
     private var depthTimer: Timer?
     private var securityScopedURL: URL?
+    private let performanceMonitor = PerformanceMonitor()
 
     init() {
         depthEngineLabel = depthEstimator.engineMode.rawValue
@@ -91,6 +93,7 @@ final class SpatialPlayerViewModel {
         favoriteFolders = FavoriteFolderStore.load()
         bindEngineCallbacks()
         startDepthSamplingLoop()
+        performanceMonitor.start(viewModel: self)
     }
 
     func activeLatestPixelBuffer() -> (buffer: CVPixelBuffer, serial: UInt64)? {
@@ -208,6 +211,8 @@ final class SpatialPlayerViewModel {
             onVideoSizeUpdate: { [weak self] w, h in
                 Task { @MainActor [weak self] in
                     guard let self, !self.usingHardware4KEngine, w > 0, h > 0 else { return }
+                    self.renderPixelWidth = w
+                    self.renderPixelHeight = h
                     self.videoAspectRatio = Float(w) / Float(h)
                 }
             },
@@ -295,23 +300,6 @@ final class SpatialPlayerViewModel {
         startPlayback(targetString: url.path, displayURL: url, title: url.lastPathComponent)
     }
 
-    func loadDirectURL(url: URL) {
-        persistCurrentState()
-        releaseSecurityScope()
-        activeMediaKey = "url:\(url.absoluteString)"
-        activeSourceType = .url
-        activeSourceLabel = "網路串流"
-        activeBookmarkData = nil
-        activeDirectURLString = url.absoluteString
-        activeServerId = nil
-        activeRemotePath = nil
-        activeNetworkServer = nil
-        activeLocalVideoURL = nil
-
-        let title = url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent
-        startPlayback(targetString: url.absoluteString, displayURL: url, title: title)
-    }
-
     func loadNetworkFile(server: NetworkServer, remotePath: String, fileName: String) async throws {
         persistCurrentState()
         releaseSecurityScope()
@@ -369,10 +357,11 @@ final class SpatialPlayerViewModel {
             )
 
         case .url:
-            guard let str = item.directURLString, let url = URL(string: str) else {
-                throw URLError(.badURL)
-            }
-            loadDirectURL(url: url)
+            throw NSError(
+                domain: "IINA.History",
+                code: -3,
+                userInfo: [NSLocalizedDescriptionKey: "此版本已移除串流網址功能，請改用本機檔案或 NAS 播放。"]
+            )
 
         case .network:
             guard let serverId = item.serverId,
@@ -458,6 +447,7 @@ final class SpatialPlayerViewModel {
     private func startPlayback(
         targetString: String,
         httpHeaders: [String: String] = [:],
+        externalAudioURL: String? = nil,
         displayURL: URL,
         title: String
     ) {
@@ -506,8 +496,17 @@ final class SpatialPlayerViewModel {
         usingHardware4KEngine = false
         requestedImmersiveSync &+= 1
 
+        mpvEngine.setMaxRenderResolution(
+            width: aiSettings.resolutionCap.maxWidth,
+            height: aiSettings.resolutionCap.maxHeight
+        )
         mpvEngine.attachRealityKitMode()
-        mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
+        mpvEngine.load(
+            urlString: targetString,
+            httpHeaders: httpHeaders,
+            externalAudioURL: externalAudioURL,
+            startPositionSec: resumeSec
+        )
     }
 
     func stopPlaybackAndSave() {
@@ -547,6 +546,12 @@ final class SpatialPlayerViewModel {
 
     func seekRelative(_ delta: Double) {
         seek(to: currentTimeSec + delta)
+    }
+
+    func setResolutionCap(_ cap: PlaybackResolutionCap) {
+        aiSettings.resolutionCap = cap
+        mpvEngine.setMaxRenderResolution(width: cap.maxWidth, height: cap.maxHeight)
+        persistCurrentState()
     }
 
     func setPlaybackRate(_ rate: Float) {
@@ -694,7 +699,7 @@ final class SpatialPlayerViewModel {
     }
 
     private func sampleCurrentFrameForDepth() {
-        guard (isImmersiveSpaceOpen || isStereoWindowOpen),
+        guard isStereoWindowOpen,
               aiSettings.isAIEnabled,
               let latest = activeLatestPixelBuffer(),
               latest.serial != lastDepthFrameSerial else {

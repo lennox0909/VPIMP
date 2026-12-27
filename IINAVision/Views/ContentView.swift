@@ -1,17 +1,45 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum VisionMainTab: Hashable {
+private enum VisionMainTab: CaseIterable, Identifiable, Hashable {
     case player
     case network
     case favorites
     case history
+    case settings
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .player: return "播放器"
+        case .network: return "網路串流"
+        case .favorites: return "我的最愛"
+        case .history: return "觀看紀錄"
+        case .settings: return "設定"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .player: return "play.rectangle.fill"
+        case .network: return "externaldrive.connected.to.line.below"
+        case .favorites: return "star.fill"
+        case .history: return "clock.arrow.circlepath"
+        case .settings: return "gearshape.fill"
+        }
+    }
+}
+
+private enum ControlWindowStyle: String, CaseIterable, Identifiable {
+    case dark = "暗色系"
+    case glass = "標準玻璃"
+
+    var id: String { rawValue }
 }
 
 struct ContentView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
-    @Environment(\.openImmersiveSpace) private var openImmersiveSpace
-    @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
@@ -19,43 +47,73 @@ struct ContentView: View {
     @State private var selectedTab: VisionMainTab = .player
     @State private var showFileImporter = false
     @State private var showSubtitleImporter = false
-    @State private var showURLSheet = false
-    @State private var urlInputText = ""
-    @State private var showDebugTelemetry = true
+    @State private var showAppearancePopover = false
+
+    @AppStorage("io.iina.vision.control_window_style") private var windowStyleRaw: String = ControlWindowStyle.dark.rawValue
+    @AppStorage("io.iina.vision.control_window_opacity") private var playbackWindowOpacity: Double = 0.85
+
+    private var controlWindowStyle: ControlWindowStyle {
+        ControlWindowStyle(rawValue: windowStyleRaw) ?? .dark
+    }
+
+    private var isPlayingNow: Bool {
+        viewModel.currentURL != nil
+    }
+
+    private var effectiveOpacity: Double {
+        isPlayingNow ? max(0.20, min(1.0, playbackWindowOpacity)) : 1.0
+    }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            playerTab
-                .tabItem {
-                    Label("播放器", systemImage: "play.rectangle.fill")
+        Group {
+            switch selectedTab {
+            case .player:
+                playerTab
+            case .network:
+                NetworkBrowserView(viewModel: viewModel) {
+                    selectedTab = .player
                 }
-                .tag(VisionMainTab.player)
-
-            NetworkBrowserView(viewModel: viewModel) {
-                selectedTab = .player
+            case .favorites:
+                FavoritesView(viewModel: viewModel) { favorite in
+                    viewModel.pendingFavoriteNavigation = favorite
+                    selectedTab = .network
+                }
+            case .history:
+                WatchHistoryView(viewModel: viewModel) {
+                    selectedTab = .player
+                }
+            case .settings:
+                SettingsView(viewModel: viewModel)
             }
-            .tabItem {
-                Label("網路串流", systemImage: "externaldrive.connected.to.line.below")
-            }
-            .tag(VisionMainTab.network)
-
-            FavoritesView(viewModel: viewModel) { favorite in
-                viewModel.pendingFavoriteNavigation = favorite
-                selectedTab = .network
-            }
-            .tabItem {
-                Label("我的最愛", systemImage: "star.fill")
-            }
-            .tag(VisionMainTab.favorites)
-
-            WatchHistoryView(viewModel: viewModel) {
-                selectedTab = .player
-            }
-            .tabItem {
-                Label("觀看紀錄", systemImage: "clock.arrow.circlepath")
-            }
-            .tag(VisionMainTab.history)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if controlWindowStyle == .dark {
+                RoundedRectangle(cornerRadius: 34, style: .continuous)
+                    .fill(Color(white: 0.05).opacity(isPlayingNow ? max(0.18, playbackWindowOpacity * 0.92) : 0.88))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 34, style: .continuous)
+                            .stroke(Color.white.opacity(isPlayingNow ? 0.08 * effectiveOpacity : 0.14), lineWidth: 1)
+                    )
+            } else {
+                Color.clear
+                    .glassBackgroundEffect(in: .rect(cornerRadius: 34))
+                    .opacity(effectiveOpacity)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .opacity(isPlayingNow ? max(0.25, effectiveOpacity) : 1.0)
+        .ornament(
+            visibility: .visible,
+            attachmentAnchor: .scene(.leading),
+            contentAlignment: .trailing
+        ) {
+            sidebarOrnament
+                .padding(.trailing, 18)
+        }
+        .preferredColorScheme(controlWindowStyle == .dark ? .dark : nil)
+        .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
+        .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
             syncDisplaySurface()
         }
@@ -81,12 +139,6 @@ struct ContentView: View {
             viewModel.isControlWindowOpen = false
             viewModel.stopPlaybackAndSave()
             dismissWindow(id: IINAVisionApp.stereoWindowID)
-            Task {
-                if viewModel.isImmersiveSpaceOpen {
-                    await dismissImmersiveSpace()
-                    viewModel.isImmersiveSpaceOpen = false
-                }
-            }
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -106,226 +158,163 @@ struct ContentView: View {
                 viewModel.loadExternalSubtitleFile(url: url)
             }
         }
-        .sheet(isPresented: $showURLSheet) {
-            VStack(spacing: 16) {
-                Text("開啟網路串流（HTTP / WebDAV / HLS）")
-                    .font(.headline)
-                TextField("https://... 或 http://192.168.x.x/movie.mp4", text: $urlInputText)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                HStack {
-                    Button("取消") { showURLSheet = false }
-                    Spacer()
-                    Button("開始播放") {
-                        if let url = URL(string: urlInputText.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                            viewModel.loadDirectURL(url: url)
-                            showURLSheet = false
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(URL(string: urlInputText.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
-                }
-            }
-            .padding(28)
-            .frame(width: 480)
-        }
     }
 
     private var playerTab: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text("IINA-Leno")
-                            .font(.title2.bold())
-                        Text("visionOS AI 3D")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.blue.opacity(0.22), in: Capsule())
-                        if let banner = viewModel.statusBanner {
-                            Text(banner)
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3)
-                                .background(.blue.opacity(0.22), in: Capsule())
-                                .lineLimit(1)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(viewModel.currentURL == nil ? "IINA-Leno" : viewModel.videoTitle)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if viewModel.renderPixelWidth >= 3000 {
+                            Text("4K")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.purple.opacity(0.28), in: Capsule())
+                                .foregroundStyle(.purple)
+                                .fixedSize()
+                        }
+                        if viewModel.videoColorProfile.transfer != .sdr {
+                            Text(viewModel.videoColorProfile.displayLabel)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.orange.opacity(0.28), in: Capsule())
+                                .foregroundStyle(.orange)
+                                .fixedSize()
                         }
                     }
-                    Text(viewModel.videoTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if let banner = viewModel.statusBanner {
+                        Text(banner)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
+
+                Button {
+                    showAppearancePopover.toggle()
+                } label: {
+                    Image(systemName: controlWindowStyle == .dark ? "moon.fill" : "circle.lefthalf.filled")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("調整視窗暗色系與透明度")
+                .popover(isPresented: $showAppearancePopover, arrowEdge: .top) {
+                    windowAppearancePopover
+                }
 
                 Button {
                     showFileImporter = true
                 } label: {
-                    Label("開啟影片檔", systemImage: "folder")
+                    Label("開啟影片", systemImage: "folder")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-
-                Button {
-                    showDebugTelemetry.toggle()
-                } label: {
-                    Label("除錯", systemImage: "gauge.with.dots.needle.bottom.50percent")
-                }
-                .buttonStyle(.bordered)
-                .tint(showDebugTelemetry ? .green : .secondary)
-                .controlSize(.small)
-
-                Button {
-                    showURLSheet = true
-                } label: {
-                    Label("串流網址", systemImage: "network")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .fixedSize()
             }
-            .fixedSize(horizontal: false, vertical: true)
-
-            // 4-mode Spatial & AI 3D Mode Switcher (always pinned & fully clickable)
-            HStack(spacing: 10) {
-                ForEach(SpatialViewingMode.allCases) { mode in
-                    let selected = viewModel.viewingMode == mode
-                    Button {
-                        Task { await switchViewingMode(to: mode) }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: mode.systemImage)
-                                .font(.callout)
-                            Text(mode.rawValue)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 8)
-                        .background(
-                            selected ? Color.blue.opacity(0.30) : Color.white.opacity(0.07),
-                            in: RoundedRectangle(cornerRadius: 12)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(selected ? Color.blue : Color.clear, lineWidth: 1.5)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
 
             if viewModel.currentURL == nil {
                 emptyStateView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    immersiveStatusPanel
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-            }
-
-            if showDebugTelemetry {
-                DebugTelemetryStrip(viewModel: viewModel)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if viewModel.currentURL != nil {
+                compactSettingsPanel
                 playbackControlBar
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(20)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+    }
+
+    private var cardBackgroundStyle: AnyShapeStyle {
+        controlWindowStyle == .dark
+            ? AnyShapeStyle(Color.white.opacity(0.07))
+            : AnyShapeStyle(.ultraThinMaterial)
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             Image(systemName: "view.3d")
-                .font(.system(size: 54))
+                .font(.system(size: 40))
                 .foregroundStyle(.blue)
-            Text("將普通 2D 影片即時轉為 AI 3D 與沉浸式巨幕")
-                .font(.title3.bold())
-            Text("開啟本機影片或切到左側「網路串流」連線區網 NAS，即可一鍵切換 AI 3D 立體、弧形巨幕或 180° 沉浸模式。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 480)
-            Text("AI 深度引擎：\(viewModel.depthEngineLabel)")
+            Text("AI 3D 平面巨幕播放器")
+                .font(.headline)
+            Text("開啟本機影片或切到左側「網路串流」連線區網 NAS，即可於平面巨幕享受原生 4K 與 AI 3D 觀影。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.top, 4)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
         }
-        .frame(maxWidth: .infinity, minHeight: 320)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 180)
+        .background(cardBackgroundStyle, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private var immersiveStatusPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(viewModel.viewingMode.rawValue, systemImage: viewModel.viewingMode.systemImage)
-                    .font(.headline)
-                if viewModel.videoColorProfile.transfer != .sdr {
-                    Text(viewModel.videoColorProfile.displayLabel)
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.orange.opacity(0.28), in: Capsule())
-                        .foregroundStyle(.orange)
-                }
-                Spacer()
-                if viewModel.aiSettings.isAIEnabled {
-                    Text(viewModel.depthEngineLabel)
-                        .font(.caption)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.blue.opacity(0.18), in: Capsule())
-                        .lineLimit(1)
-                } else {
-                    Text("2D 原畫質模式")
-                        .font(.caption)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.white.opacity(0.12), in: Capsule())
-                }
-            }
+    private var compactSettingsPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                Toggle("AI 3D", isOn: $viewModel.aiSettings.isAIEnabled.animation(.easeInOut(duration: 0.2)))
+                    .fixedSize()
+                Toggle("暗房", isOn: $viewModel.aiSettings.dimSurroundings)
+                    .fixedSize()
 
-            // Native visionOS Environment (Moon / Digital Crown) is always built-in
-            HStack(spacing: 24) {
-                Toggle("AI 2D → 3D", isOn: $viewModel.aiSettings.isAIEnabled.animation(.easeInOut(duration: 0.2)))
-                Toggle("暗房調光", isOn: $viewModel.aiSettings.dimSurroundings)
+                Spacer(minLength: 8)
+
+                HStack(spacing: 8) {
+                    Text("畫質")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Picker("畫質", selection: Binding(
+                        get: { viewModel.aiSettings.resolutionCap },
+                        set: { viewModel.setResolutionCap($0) }
+                    )) {
+                        ForEach(PlaybackResolutionCap.allCases) { cap in
+                            Text(cap.shortLabel).tag(cap)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 228)
+                }
             }
             .toggleStyle(.switch)
 
             // Adaptive AI 3D sliders: automatically hidden when in pure 2D mode
             if viewModel.aiSettings.isAIEnabled {
                 Divider()
-                HStack(spacing: 20) {
+                HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("3D 景深強度：\(Int(viewModel.aiSettings.depthStrength * 100))%")
-                            .font(.caption)
+                        Text("景深 \(Int(viewModel.aiSettings.depthStrength * 100))%")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Slider(value: $viewModel.aiSettings.depthStrength, in: 0...1)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("焦點平面：\(Int(viewModel.aiSettings.convergence * 100))%")
-                            .font(.caption)
+                        Text("焦點 \(Int(viewModel.aiSettings.convergence * 100))%")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Slider(value: $viewModel.aiSettings.convergence, in: 0...1)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
-                            .font(.caption)
+                        Text("平滑 \(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Slider(value: $viewModel.aiSettings.temporalSmoothing, in: 0.1...0.9)
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background(cardBackgroundStyle, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var playbackControlBar: some View {
@@ -409,14 +398,91 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(cardBackgroundStyle, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private func switchViewingMode(to mode: SpatialViewingMode) async {
-        viewModel.viewingMode = mode
-        viewModel.persistCurrentState()
-        syncDisplaySurface()
+    private var sidebarOrnament: some View {
+        VStack(spacing: 10) {
+            ForEach(VisionMainTab.allCases) { tab in
+                let isSelected = selectedTab == tab
+                Button {
+                    selectedTab = tab
+                } label: {
+                    Image(systemName: tab.systemImage)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isSelected ? .white : .secondary)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            isSelected ? Color.white.opacity(controlWindowStyle == .dark ? 0.18 : 0.24) : Color.clear,
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .help(tab.title)
+                .accessibilityLabel(tab.title)
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .background {
+            if controlWindowStyle == .dark {
+                Capsule()
+                    .fill(Color(white: 0.05).opacity(isPlayingNow ? max(0.18, playbackWindowOpacity * 0.92) : 0.88))
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(isPlayingNow ? 0.08 * effectiveOpacity : 0.14), lineWidth: 1)
+                    )
+            } else {
+                Color.clear
+                    .glassBackgroundEffect(in: .capsule)
+                    .opacity(effectiveOpacity)
+            }
+        }
+        .clipShape(Capsule())
+        .opacity(isPlayingNow ? max(0.25, effectiveOpacity) : 1.0)
+        .preferredColorScheme(controlWindowStyle == .dark ? .dark : nil)
+        .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
+        .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
+    }
+
+    private var windowAppearancePopover: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("控制視窗外觀")
+                .font(.headline)
+
+            Picker("外觀風格", selection: $windowStyleRaw) {
+                ForEach(ControlWindowStyle.allCases) { style in
+                    Text(style.rawValue).tag(style.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("播放時透明度")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(playbackWindowOpacity * 100))%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                }
+                Slider(value: $playbackWindowOpacity, in: 0.20...1.0, step: 0.05)
+                HStack(spacing: 8) {
+                    ForEach([(label: "低調 30%", val: 0.30), (label: "柔和 60%", val: 0.60), (label: "標準 100%", val: 1.0)], id: \.label) { preset in
+                        Button(preset.label) {
+                            playbackWindowOpacity = preset.val
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(width: 290)
     }
 
     private func syncDisplaySurface() {
@@ -465,87 +531,5 @@ private struct PlaybackTimelineBar: View {
             Text(SpatialPlayerViewModel.formatTime(viewModel.durationSec))
                 .font(.caption.monospacedDigit())
         }
-    }
-}
-
-/// Isolated 1 Hz live debug telemetry strip showing Network throughput, Cache buffer, CPU, GPU, Memory & FPS.
-private struct DebugTelemetryStrip: View {
-    let viewModel: SpatialPlayerViewModel
-    @State private var monitor = PerformanceMonitor()
-
-    var body: some View {
-        let colorTag: String = {
-            let tf: String
-            switch viewModel.videoColorProfile.transfer {
-            case .sdr: tf = "SDR"
-            case .pq: tf = "HDR10"
-            case .hlg: tf = "HLG"
-            }
-            return viewModel.videoColorProfile.isBT2020 ? "\(tf)·2020" : tf
-        }()
-
-        HStack(spacing: 10) {
-            metricPill(
-                icon: "arrow.down.circle",
-                tint: .cyan,
-                label: "網路",
-                value: String(format: "%.1f MB/s · 緩衝 %.1fs", monitor.networkMBps, monitor.cacheDurationSec)
-            )
-            metricPill(
-                icon: "cpu",
-                tint: monitor.cpuPercent > 250 ? .orange : .green,
-                label: "CPU",
-                value: String(format: "%.0f%%", monitor.cpuPercent)
-            )
-            metricPill(
-                icon: "gpu",
-                tint: .purple,
-                label: "GPU",
-                value: String(format: "%.0f MB · %.1f fps", monitor.gpuMemoryMB, monitor.videoFPS)
-            )
-            metricPill(
-                icon: "memorychip",
-                tint: .blue,
-                label: "記憶體",
-                value: String(format: "%.0f MB", monitor.memoryMB)
-            )
-            if monitor.videoWidth > 0, monitor.videoHeight > 0 {
-                Text("\(monitor.engineStateLabel) · \(monitor.videoWidth)×\(monitor.videoHeight) · \(colorTag)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(monitor.engineStateLabel == "緩衝中" ? .orange : .secondary)
-                    .lineLimit(1)
-            } else {
-                Text(monitor.engineStateLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .onAppear {
-            monitor.start(viewModel: viewModel)
-        }
-        .onDisappear {
-            monitor.stop()
-        }
-    }
-
-    private func metricPill(icon: String, tint: Color, label: String, value: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.caption2)
-                .foregroundStyle(tint)
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.caption2.monospacedDigit().weight(.medium))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(tint.opacity(0.12), in: Capsule())
     }
 }

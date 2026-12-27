@@ -51,8 +51,10 @@ private actor PersistentSmbFileHandle {
             self.client = newClient
             self.reader = newReader
             self.cachedFileSize = size
+            AppLogger.shared.log(.debug, category: "SMBProxy", "已開啟串流：\(target.fileName)（\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))）")
             return (newReader, size)
         } catch {
+            AppLogger.shared.log(.error, category: "SMBProxy", "SMB 開啟失敗：\(error.localizedDescription)")
             _ = try? await newClient.logoff()
             throw error
         }
@@ -90,6 +92,7 @@ private actor PersistentSmbFileHandle {
             return chunk
         } catch {
             // Connection dropped or timed out — reset once and retry cleanly
+            AppLogger.shared.log(.warning, category: "SMBProxy", "SMB 讀取逾時或中斷（offset=\(offset)），自動重連：\(error.localizedDescription)")
             await resetConnection()
             if let gen = generation, gen != activeGeneration { return nil }
             let (reopenedReader, totalSize) = try await ensureOpened()
