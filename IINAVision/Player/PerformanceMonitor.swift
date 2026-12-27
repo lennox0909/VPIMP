@@ -3,26 +3,27 @@ import Foundation
 import Metal
 import Observation
 
-/// Lightweight 1 Hz live performance & streaming telemetry monitor for the Control UI.
-/// Isolated in its own `@Observable` object so 1 Hz updates never re-render Menus or RealityView.
-@Observable
+/// Lightweight 1 Hz background performance & streaming telemetry monitor that records
+/// network throughput, cache buffer, CPU, GPU, memory, FPS, and resolution into `AppLogger`.
 @MainActor
 final class PerformanceMonitor {
 
-    var networkMBps: Double = 0.0
-    var cacheDurationSec: Double = 0.0
-    var cpuPercent: Double = 0.0
-    var gpuMemoryMB: Double = 0.0
-    var memoryMB: Double = 0.0
-    var videoFPS: Double = 0.0
-    var videoWidth: Int = 0
-    var videoHeight: Int = 0
-    var engineStateLabel: String = "待機"
+    private(set) var networkMBps: Double = 0.0
+    private(set) var cacheDurationSec: Double = 0.0
+    private(set) var cpuPercent: Double = 0.0
+    private(set) var gpuMemoryMB: Double = 0.0
+    private(set) var memoryMB: Double = 0.0
+    private(set) var videoFPS: Double = 0.0
+    private(set) var videoWidth: Int = 0
+    private(set) var videoHeight: Int = 0
+    private(set) var engineStateLabel: String = "待機"
 
     private let metalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
     private var timer: Timer?
     private var lastFrameSerial: UInt64 = 0
     private var lastSampleTime: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    private var lastLoggedTime: CFAbsoluteTime = 0
+    private var lastLoggedState: String = ""
 
     func start(viewModel: SpatialPlayerViewModel) {
         stop()
@@ -78,6 +79,36 @@ final class PerformanceMonitor {
 
         // 5. Process physical memory footprint (MB) via Mach task_vm_info (matches Xcode Memory Gauge)
         memoryMB = Self.readProcessMemoryMB()
+
+        // 6. Emit telemetry snapshot to AppLogger (immediate on state change, every 5s during playback, 1s in verbose)
+        let stateChanged = engineStateLabel != lastLoggedState
+        let isActiveMedia = viewModel.currentURL != nil
+        let logInterval: CFAbsoluteTime = {
+            if AppLogger.shared.logLevel == .verbose { return isActiveMedia ? 1.0 : 15.0 }
+            return isActiveMedia ? 5.0 : 30.0
+        }()
+        if stateChanged || (now - lastLoggedTime) >= logInterval {
+            lastLoggedTime = now
+            lastLoggedState = engineStateLabel
+
+            let colorTag: String = {
+                let tf: String
+                switch viewModel.videoColorProfile.transfer {
+                case .sdr: tf = "SDR"
+                case .pq: tf = "HDR10"
+                case .hlg: tf = "HLG"
+                }
+                return viewModel.videoColorProfile.isBT2020 ? "\(tf)·2020" : tf
+            }()
+            let videoPart = (videoWidth > 0 && videoHeight > 0)
+                ? " | 畫面: \(videoWidth)×\(videoHeight) \(colorTag)"
+                : ""
+            let msg = String(
+                format: "狀態: %@ | 網路: %.1f MB/s (緩衝 %.1fs) | CPU: %.0f%% | GPU: %.0f MB (%.1f fps) | 記憶體: %.0f MB%@",
+                engineStateLabel, networkMBps, cacheDurationSec, cpuPercent, gpuMemoryMB, videoFPS, memoryMB, videoPart
+            )
+            AppLogger.shared.log(.debug, category: "Telemetry", msg)
+        }
     }
 
     private static func readProcessCPUPercent() -> Double {

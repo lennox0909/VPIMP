@@ -18,7 +18,6 @@ struct ContentView: View {
     @State private var selectedTab: VisionMainTab = .player
     @State private var showFileImporter = false
     @State private var showSubtitleImporter = false
-    @State private var showDebugTelemetry = true
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -141,15 +140,6 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-
-                Button {
-                    showDebugTelemetry.toggle()
-                } label: {
-                    Label("除錯", systemImage: "gauge.with.dots.needle.bottom.50percent")
-                }
-                .buttonStyle(.bordered)
-                .tint(showDebugTelemetry ? .green : .secondary)
-                .controlSize(.small)
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -162,11 +152,6 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 18))
-            }
-
-            if showDebugTelemetry {
-                DebugTelemetryStrip(viewModel: viewModel)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if viewModel.currentURL != nil {
@@ -418,87 +403,5 @@ private struct PlaybackTimelineBar: View {
             Text(SpatialPlayerViewModel.formatTime(viewModel.durationSec))
                 .font(.caption.monospacedDigit())
         }
-    }
-}
-
-/// Isolated 1 Hz live debug telemetry strip showing Network throughput, Cache buffer, CPU, GPU, Memory & FPS.
-private struct DebugTelemetryStrip: View {
-    let viewModel: SpatialPlayerViewModel
-    @State private var monitor = PerformanceMonitor()
-
-    var body: some View {
-        let colorTag: String = {
-            let tf: String
-            switch viewModel.videoColorProfile.transfer {
-            case .sdr: tf = "SDR"
-            case .pq: tf = "HDR10"
-            case .hlg: tf = "HLG"
-            }
-            return viewModel.videoColorProfile.isBT2020 ? "\(tf)·2020" : tf
-        }()
-
-        HStack(spacing: 10) {
-            metricPill(
-                icon: "arrow.down.circle",
-                tint: .cyan,
-                label: "網路",
-                value: String(format: "%.1f MB/s · 緩衝 %.1fs", monitor.networkMBps, monitor.cacheDurationSec)
-            )
-            metricPill(
-                icon: "cpu",
-                tint: monitor.cpuPercent > 250 ? .orange : .green,
-                label: "CPU",
-                value: String(format: "%.0f%%", monitor.cpuPercent)
-            )
-            metricPill(
-                icon: "gpu",
-                tint: .purple,
-                label: "GPU",
-                value: String(format: "%.0f MB · %.1f fps", monitor.gpuMemoryMB, monitor.videoFPS)
-            )
-            metricPill(
-                icon: "memorychip",
-                tint: .blue,
-                label: "記憶體",
-                value: String(format: "%.0f MB", monitor.memoryMB)
-            )
-            if monitor.videoWidth > 0, monitor.videoHeight > 0 {
-                Text("\(monitor.engineStateLabel) · \(monitor.videoWidth)×\(monitor.videoHeight) · \(colorTag)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(monitor.engineStateLabel == "緩衝中" ? .orange : .secondary)
-                    .lineLimit(1)
-            } else {
-                Text(monitor.engineStateLabel)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .onAppear {
-            monitor.start(viewModel: viewModel)
-        }
-        .onDisappear {
-            monitor.stop()
-        }
-    }
-
-    private func metricPill(icon: String, tint: Color, label: String, value: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.caption2)
-                .foregroundStyle(tint)
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.caption2.monospacedDigit().weight(.medium))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(tint.opacity(0.12), in: Capsule())
     }
 }

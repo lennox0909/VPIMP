@@ -85,6 +85,7 @@ final class SpatialPlayerViewModel {
 
     private var depthTimer: Timer?
     private var securityScopedURL: URL?
+    private let performanceMonitor = PerformanceMonitor()
 
     init() {
         depthEngineLabel = depthEstimator.engineMode.rawValue
@@ -92,6 +93,7 @@ final class SpatialPlayerViewModel {
         favoriteFolders = FavoriteFolderStore.load()
         bindEngineCallbacks()
         startDepthSamplingLoop()
+        performanceMonitor.start(viewModel: self)
     }
 
     func activeLatestPixelBuffer() -> (buffer: CVPixelBuffer, serial: UInt64)? {
