@@ -53,6 +53,11 @@ final class SpatialPlayerViewModel {
     var isSwitchingDisplaySurface: Bool = false
     var requestedWindowScalePreset: Float? = nil
     var aiSettings = AIDepthSettings()
+    var keepControlBehindVideo: Bool = UserDefaults.standard.bool(forKey: "io.iina.vision.keep_control_behind_video") {
+        didSet {
+            UserDefaults.standard.set(keepControlBehindVideo, forKey: "io.iina.vision.keep_control_behind_video")
+        }
+    }
     weak var playbackWindowScene: UIWindowScene?
 
     func bringVideoWindowToFront() {

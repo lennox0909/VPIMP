@@ -145,8 +145,9 @@ struct StereoScreenWindowView: View {
                     let entity = ModelEntity(mesh: mesh, materials: [initialMat])
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
+                    let forwardZ: Float = viewModel.keepControlBehindVideo ? 0.14 : 0.0
                     entity.scale = SIMD3<Float>(fit.width, fit.height, 1.0)
-                    entity.position = .zero
+                    entity.position = SIMD3<Float>(0, 0, forwardZ)
 
                     content.add(entity)
                     self.screenEntity = entity
@@ -176,12 +177,14 @@ struct StereoScreenWindowView: View {
                     pipeline.start(viewModel: viewModel)
                 } update: { content in
                     _ = lastProxySize
+                    let keepBehind = viewModel.keepControlBehindVideo
                     guard let entity = screenEntity else { return }
 
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
+                    let forwardZ: Float = keepBehind ? 0.14 : 0.0
                     entity.scale = SIMD3<Float>(fit.width, fit.height, 1.0)
-                    entity.position = .zero
+                    entity.position = SIMD3<Float>(0, 0, forwardZ)
                 }
                 .frame(depth: 0)
                 .onChange(of: proxy.size) { _, newSize in

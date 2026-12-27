@@ -51,7 +51,6 @@ struct ContentView: View {
 
     @AppStorage("io.iina.vision.control_window_style") private var windowStyleRaw: String = ControlWindowStyle.dark.rawValue
     @AppStorage("io.iina.vision.control_window_opacity") private var playbackWindowOpacity: Double = 0.85
-    @AppStorage("io.iina.vision.keep_control_behind_video") private var keepControlBehindVideo: Bool = false
 
     private var controlWindowStyle: ControlWindowStyle {
         ControlWindowStyle(rawValue: windowStyleRaw) ?? .dark
@@ -116,21 +115,14 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
         .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
         .animation(.easeInOut(duration: 0.25), value: isPlayingNow)
-        .onChange(of: keepControlBehindVideo) { _, enabled in
+        .onChange(of: viewModel.keepControlBehindVideo) { _, enabled in
             if enabled, isPlayingNow {
                 viewModel.bringVideoWindowToFront()
             }
         }
         .onChange(of: viewModel.isStereoWindowOpen) { _, isOpen in
-            if isOpen, keepControlBehindVideo {
+            if isOpen, viewModel.keepControlBehindVideo {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    viewModel.bringVideoWindowToFront()
-                }
-            }
-        }
-        .onChange(of: viewModel.isPlaying) { _, playing in
-            if playing, keepControlBehindVideo {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                     viewModel.bringVideoWindowToFront()
                 }
             }
@@ -504,11 +496,11 @@ struct ContentView: View {
 
             Divider()
 
-            Toggle(isOn: $keepControlBehindVideo) {
+            Toggle(isOn: $viewModel.keepControlBehindVideo) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("播放時保持在影片後方")
                         .font(.subheadline)
-                    Text("播放介面與側邊選單會退至影片畫面後方，避免遮擋視線")
+                    Text("將影片畫面置於最前方，點選控制介面時也不會覆蓋影片")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
