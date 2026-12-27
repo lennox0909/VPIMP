@@ -1,11 +1,41 @@
 import Foundation
 
-/// Resolved playable media stream extracted from a YouTube, Vimeo, or general webpage URL.
+struct OnlineVideoQuality: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let height: Int
+    let fps: Int
+    let url: URL
+    let needsExternalAudio: Bool
+}
+
+struct OnlineAudioTrack: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let languageCode: String
+    let isDefault: Bool
+    let url: URL
+}
+
+struct OnlineCaptionTrack: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let languageCode: String
+    let vttURL: URL
+}
+
+/// Resolved playable media stream extracted from a YouTube, Vimeo, or general webpage URL,
+/// including all available resolutions, multi-language audio tracks, and closed captions.
 struct ResolvedOnlineVideo: Sendable {
     let videoURL: URL
     let audioURL: URL?
     let title: String
     let httpHeaders: [String: String]
+    let qualities: [OnlineVideoQuality]
+    let selectedQualityId: String?
+    let audioTracks: [OnlineAudioTrack]
+    let selectedAudioId: String?
+    let captionTracks: [OnlineCaptionTrack]
 }
 
 enum OnlineVideoResolveError: LocalizedError {
@@ -19,11 +49,8 @@ enum OnlineVideoResolveError: LocalizedError {
 }
 
 /// Native visionOS online video URL resolver (no Python/yt-dlp dependency required).
-/// Supports:
-/// - YouTube (`youtube.com/watch?v=`, `youtu.be/`, `youtube.com/shorts/`, `youtube.com/live/`) via InnerTube multi-client API (up to 4K HLS / adaptive video+audio)
-/// - Vimeo (`vimeo.com/<id>`) via player config API
-/// - Direct media links (`.mp4`, `.mkv`, `.m3u8`, `.mpd`, `.mov`, `.webm`, `.ts`, etc.)
-/// - Generic video webpages (`og:video`, `<video>`, embedded `.m3u8`/`.mp4`)
+/// Supports YouTube (up to 4K adaptive video+audio, multi-language audio, WebVTT captions, HLS),
+/// Vimeo, direct media links, and generic HTML5 video webpages.
 enum OnlineVideoResolver {
 
     private static let directMediaExtensions: Set<String> = [
@@ -41,7 +68,12 @@ enum OnlineVideoResolver {
                 videoURL: url,
                 audioURL: nil,
                 title: url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent,
-                httpHeaders: [:]
+                httpHeaders: [:],
+                qualities: [],
+                selectedQualityId: nil,
+                audioTracks: [],
+                selectedAudioId: nil,
+                captionTracks: []
             )
         }
 
@@ -55,7 +87,6 @@ enum OnlineVideoResolver {
             return try await resolveVimeo(videoID: vimeoID)
         }
 
-        // Try lightweight webpage HTML media extraction; if none found, fall back to direct URL for libmpv
         if let extracted = await resolveGenericWebpage(url: url) {
             return extracted
         }
@@ -64,8 +95,37 @@ enum OnlineVideoResolver {
             videoURL: url,
             audioURL: nil,
             title: url.lastPathComponent.isEmpty ? (url.host ?? url.absoluteString) : url.lastPathComponent,
-            httpHeaders: [:]
+            httpHeaders: [:],
+            qualities: [],
+            selectedQualityId: nil,
+            audioTracks: [],
+            selectedAudioId: nil,
+            captionTracks: []
         )
+    }
+
+    /// Downloads a WebVTT caption track to local temp cache for `libmpv` `sub-add`.
+    static func downloadCaptionToTemp(track: OnlineCaptionTrack, headers: [String: String]) async throws -> URL {
+        var req = URLRequest(url: track.vttURL)
+        req.timeoutInterval = 12
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw OnlineVideoResolveError.unsupportedOrUnavailable("字幕下載失敗（HTTP \(http.statusCode)）")
+        }
+        guard !data.isEmpty else {
+            throw OnlineVideoResolveError.unsupportedOrUnavailable("字幕內容為空")
+        }
+        let cacheDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("vpimp_subs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        let safeLang = track.languageCode.replacingOccurrences(of: "/", with: "_")
+        let dest = cacheDir.appendingPathComponent("online_\(safeLang)_\(abs(track.id.hashValue)).vtt")
+        let utf8Data = SubtitleAutoLoader.normalizeToUTF8(data: data)
+        try utf8Data.write(to: dest, options: .atomic)
+        return dest
     }
 
     // MARK: - YouTube InnerTube Multi-Client Resolver
@@ -115,7 +175,6 @@ enum OnlineVideoResolver {
     }
 
     private static let youtubeClients: [InnerTubeClientSpec] = [
-        // 1. iOS client: returns native HLS manifest (up to 4K HDR with audio) + direct MP4
         InnerTubeClientSpec(
             name: "IOS",
             clientName: "IOS",
@@ -127,7 +186,6 @@ enum OnlineVideoResolver {
             osVersion: "18.3.2.22D82",
             androidSdkVersion: nil
         ),
-        // 2. Android VR client: returns direct high-res adaptive 4K/1080p video + audio URLs without PO token
         InnerTubeClientSpec(
             name: "ANDROID_VR",
             clientName: "ANDROID_VR",
@@ -139,7 +197,6 @@ enum OnlineVideoResolver {
             osVersion: "12L",
             androidSdkVersion: 32
         ),
-        // 3. Android mobile fallback
         InnerTubeClientSpec(
             name: "ANDROID",
             clientName: "ANDROID",
@@ -151,7 +208,6 @@ enum OnlineVideoResolver {
             osVersion: "14",
             androidSdkVersion: 34
         ),
-        // 4. TV Embedded fallback
         InnerTubeClientSpec(
             name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
             clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
@@ -171,7 +227,11 @@ enum OnlineVideoResolver {
         for spec in youtubeClients {
             do {
                 if let resolved = try await queryInnerTube(videoID: videoID, client: spec, maxHeight: maxHeight) {
-                    AppLogger.shared.log(.debug, category: "YouTube", "成功透過 \(spec.name) 解析：\(resolved.title)")
+                    AppLogger.shared.log(
+                        .debug,
+                        category: "YouTube",
+                        "成功透過 \(spec.name) 解析：\(resolved.title)（\(resolved.qualities.count) 種畫質、\(resolved.audioTracks.count) 條語音、\(resolved.captionTracks.count) 條字幕）"
+                    )
                     return resolved
                 }
             } catch {
@@ -241,104 +301,220 @@ enum OnlineVideoResolver {
         let title = (details?["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayTitle = (title?.isEmpty == false) ? title! : "YouTube (\(videoID))"
 
+        let captions = extractYouTubeCaptions(from: root)
+
         guard let streamingData = root["streamingData"] as? [String: Any] else {
             return nil
         }
 
         let headers = ["User-Agent": client.userAgent]
-
-        // Prefer adaptive high-resolution video + separate best audio (gives true 4K / 1440p / 1080p!)
         let adaptiveFormats = streamingData["adaptiveFormats"] as? [[String: Any]] ?? []
-        let bestVideo = pickBestAdaptiveVideo(from: adaptiveFormats, maxHeight: maxHeight)
-        let bestAudio = pickBestAdaptiveAudio(from: adaptiveFormats)
+        let progressiveFormats = streamingData["formats"] as? [[String: Any]] ?? []
 
-        if let vURL = bestVideo?.url, let aURL = bestAudio?.url {
-            AppLogger.shared.log(.debug, category: "YouTube", "選取自適應串流：\(bestVideo?.height ?? 0)p + 獨立音軌")
-            return ResolvedOnlineVideo(videoURL: vURL, audioURL: aURL, title: displayTitle, httpHeaders: headers)
-        }
+        let adaptiveQualities = extractAdaptiveVideoQualities(from: adaptiveFormats)
+        let audioTracks = extractAdaptiveAudioTracks(from: adaptiveFormats)
 
-        // Next: Native HLS manifest (contains full audio + adaptive video up to 4K HDR, ideal for live & iOS client)
+        var allQualities = adaptiveQualities
         if let hlsStr = streamingData["hlsManifestUrl"] as? String,
            let hlsURL = URL(string: hlsStr) {
-            AppLogger.shared.log(.debug, category: "YouTube", "選取 HLS 串流清單")
-            return ResolvedOnlineVideo(videoURL: hlsURL, audioURL: nil, title: displayTitle, httpHeaders: headers)
+            allQualities.append(OnlineVideoQuality(
+                id: "hls-auto",
+                label: "自動（HLS 自適應）",
+                height: 0,
+                fps: 0,
+                url: hlsURL,
+                needsExternalAudio: false
+            ))
         }
 
-        // Fallback: Progressive muxed MP4 stream (usually 720p/360p)
-        let progressiveFormats = streamingData["formats"] as? [[String: Any]] ?? []
-        if let prog = pickBestProgressive(from: progressiveFormats) {
-            AppLogger.shared.log(.debug, category: "YouTube", "選取合併串流：\(prog.height)p")
-            return ResolvedOnlineVideo(videoURL: prog.url, audioURL: nil, title: displayTitle, httpHeaders: headers)
+        // Prefer adaptive high-res video + separate audio tracks
+        if !adaptiveQualities.isEmpty, let defaultAudio = audioTracks.first(where: \.isDefault) ?? audioTracks.first {
+            let chosenVideo = adaptiveQualities.first(where: { $0.height <= maxHeight }) ?? adaptiveQualities[0]
+            return ResolvedOnlineVideo(
+                videoURL: chosenVideo.url,
+                audioURL: defaultAudio.url,
+                title: displayTitle,
+                httpHeaders: headers,
+                qualities: allQualities,
+                selectedQualityId: chosenVideo.id,
+                audioTracks: audioTracks,
+                selectedAudioId: defaultAudio.id,
+                captionTracks: captions
+            )
+        }
+
+        // Next: Native HLS manifest (live streams or iOS-only HLS responses)
+        if let hlsStr = streamingData["hlsManifestUrl"] as? String,
+           let hlsURL = URL(string: hlsStr) {
+            return ResolvedOnlineVideo(
+                videoURL: hlsURL,
+                audioURL: nil,
+                title: displayTitle,
+                httpHeaders: headers,
+                qualities: allQualities,
+                selectedQualityId: "hls-auto",
+                audioTracks: [],
+                selectedAudioId: nil,
+                captionTracks: captions
+            )
+        }
+
+        // Fallback: Progressive muxed MP4 streams
+        let progQualities = extractProgressiveQualities(from: progressiveFormats)
+        if let bestProg = progQualities.first(where: { $0.height <= maxHeight }) ?? progQualities.first {
+            return ResolvedOnlineVideo(
+                videoURL: bestProg.url,
+                audioURL: nil,
+                title: displayTitle,
+                httpHeaders: headers,
+                qualities: progQualities,
+                selectedQualityId: bestProg.id,
+                audioTracks: [],
+                selectedAudioId: nil,
+                captionTracks: captions
+            )
         }
 
         return nil
     }
 
-    private static func pickBestAdaptiveVideo(
-        from formats: [[String: Any]],
-        maxHeight: Int
-    ) -> (url: URL, height: Int)? {
-        var candidates: [(url: URL, height: Int, bitrate: Int, isPreferredCodec: Bool)] = []
+    private static func extractAdaptiveVideoQualities(from formats: [[String: Any]]) -> [OnlineVideoQuality] {
+        // Group by height and keep the best codec/bitrate per resolution
+        var bestByHeight: [Int: (url: URL, fps: Int, bitrate: Int, preferred: Bool)] = [:]
         for f in formats {
             guard let urlStr = f["url"] as? String, let url = URL(string: urlStr),
                   let mime = (f["mimeType"] as? String)?.lowercased(),
                   mime.hasPrefix("video/") else { continue }
             let height = f["height"] as? Int ?? 0
-            guard height > 0 else { continue }
+            guard height >= 144 else { continue }
+            let fps = f["fps"] as? Int ?? 30
             let bitrate = f["bitrate"] as? Int ?? 0
-            // Prefer H.264 / VP9 / AV1 MP4/WebM streams supported cleanly by VideoToolbox & dav1d
             let preferred = mime.contains("mp4") || mime.contains("avc1") || mime.contains("vp9")
-            candidates.append((url, height, bitrate, preferred))
-        }
-        guard !candidates.isEmpty else { return nil }
 
-        let withinCap = candidates.filter { $0.height <= maxHeight }
-        let pool = withinCap.isEmpty ? candidates : withinCap
-        let sorted = pool.sorted { a, b in
-            if a.height != b.height { return a.height > b.height }
-            if a.isPreferredCodec != b.isPreferredCodec { return a.isPreferredCodec && !b.isPreferredCodec }
-            return a.bitrate > b.bitrate
+            if let cur = bestByHeight[height] {
+                let isBetter = (preferred && !cur.preferred)
+                    || (preferred == cur.preferred && (fps > cur.fps || (fps == cur.fps && bitrate > cur.bitrate)))
+                if isBetter {
+                    bestByHeight[height] = (url, fps, bitrate, preferred)
+                }
+            } else {
+                bestByHeight[height] = (url, fps, bitrate, preferred)
+            }
         }
-        return sorted.first.map { ($0.url, $0.height) }
+
+        return bestByHeight.keys.sorted(by: >).compactMap { h in
+            guard let item = bestByHeight[h] else { return nil }
+            let tag: String
+            switch h {
+            case 2160...: tag = "\(h)p 4K"
+            case 1440..<2160: tag = "\(h)p 2K"
+            default: tag = "\(h)p"
+            }
+            let fpsSuffix = item.fps >= 48 ? " · \(item.fps)fps" : ""
+            return OnlineVideoQuality(
+                id: "adaptive-\(h)",
+                label: "\(tag)\(fpsSuffix)",
+                height: h,
+                fps: item.fps,
+                url: item.url,
+                needsExternalAudio: true
+            )
+        }
     }
 
-    private static func pickBestAdaptiveAudio(from formats: [[String: Any]]) -> (url: URL, bitrate: Int)? {
-        var candidates: [(url: URL, bitrate: Int, isM4A: Bool)] = []
+    private static func extractAdaptiveAudioTracks(from formats: [[String: Any]]) -> [OnlineAudioTrack] {
+        var bestByTrackKey: [String: (track: OnlineAudioTrack, bitrate: Int, isM4A: Bool)] = [:]
         for f in formats {
             guard let urlStr = f["url"] as? String, let url = URL(string: urlStr),
                   let mime = (f["mimeType"] as? String)?.lowercased(),
                   mime.hasPrefix("audio/") else { continue }
             let bitrate = f["bitrate"] as? Int ?? 0
             let isM4A = mime.contains("mp4") || mime.contains("mp4a")
-            candidates.append((url, bitrate, isM4A))
+
+            let audioTrackObj = f["audioTrack"] as? [String: Any]
+            let trackId = (audioTrackObj?["id"] as? String) ?? "default"
+            let displayName = (audioTrackObj?["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isDefault = (audioTrackObj?["audioIsDefault"] as? Bool) ?? (trackId == "default")
+            let langCode = trackId.split(separator: ".").first.map(String.init) ?? "und"
+            let label = (displayName?.isEmpty == false) ? displayName! : "預設語音"
+
+            let candidate = OnlineAudioTrack(
+                id: trackId,
+                label: label,
+                languageCode: langCode,
+                isDefault: isDefault,
+                url: url
+            )
+
+            if let cur = bestByTrackKey[trackId] {
+                let isBetter = (isM4A && !cur.isM4A) || (isM4A == cur.isM4A && bitrate > cur.bitrate)
+                if isBetter {
+                    bestByTrackKey[trackId] = (candidate, bitrate, isM4A)
+                }
+            } else {
+                bestByTrackKey[trackId] = (candidate, bitrate, isM4A)
+            }
         }
-        let sorted = candidates.sorted { a, b in
-            if a.isM4A != b.isM4A { return a.isM4A && !b.isM4A }
-            return a.bitrate > b.bitrate
-        }
-        return sorted.first.map { ($0.url, $0.bitrate) }
+
+        return bestByTrackKey.values
+            .map(\.track)
+            .sorted { a, b in
+                if a.isDefault != b.isDefault { return a.isDefault && !b.isDefault }
+                return a.label < b.label
+            }
     }
 
-    private static func pickBestProgressive(from formats: [[String: Any]]) -> (url: URL, height: Int)? {
-        var candidates: [(url: URL, height: Int, bitrate: Int)] = []
+    private static func extractProgressiveQualities(from formats: [[String: Any]]) -> [OnlineVideoQuality] {
+        var list: [OnlineVideoQuality] = []
         for f in formats {
             guard let urlStr = f["url"] as? String, let url = URL(string: urlStr) else { continue }
-            let height = f["height"] as? Int ?? 0
-            let bitrate = f["bitrate"] as? Int ?? 0
-            candidates.append((url, height, bitrate))
+            let height = f["height"] as? Int ?? 360
+            let fps = f["fps"] as? Int ?? 30
+            list.append(OnlineVideoQuality(
+                id: "prog-\(height)-\(list.count)",
+                label: "\(height)p",
+                height: height,
+                fps: fps,
+                url: url,
+                needsExternalAudio: false
+            ))
         }
-        return candidates.sorted { a, b in
-            if a.height != b.height { return a.height > b.height }
-            return a.bitrate > b.bitrate
-        }.first.map { ($0.url, $0.height) }
+        return list.sorted { $0.height > $1.height }
+    }
+
+    private static func extractYouTubeCaptions(from root: [String: Any]) -> [OnlineCaptionTrack] {
+        guard let captions = root["captions"] as? [String: Any],
+              let renderer = captions["playerCaptionsTracklistRenderer"] as? [String: Any],
+              let tracks = renderer["captionTracks"] as? [[String: Any]] else {
+            return []
+        }
+
+        var result: [OnlineCaptionTrack] = []
+        for (idx, t) in tracks.enumerated() {
+            guard let baseStr = t["baseUrl"] as? String else { continue }
+            let vttStr = baseStr.contains("fmt=") ? baseStr : (baseStr + "&fmt=vtt")
+            guard let vttURL = URL(string: vttStr) else { continue }
+            let lang = (t["languageCode"] as? String) ?? "und"
+            let nameObj = t["name"] as? [String: Any]
+            let simpleName = nameObj?["simpleText"] as? String
+            let runsName = (nameObj?["runs"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.joined()
+            let label = (simpleName?.isEmpty == false ? simpleName : runsName) ?? lang.uppercased()
+            let vssId = (t["vssId"] as? String) ?? "cap-\(idx)-\(lang)"
+            result.append(OnlineCaptionTrack(
+                id: vssId,
+                label: label,
+                languageCode: lang,
+                vttURL: vttURL
+            ))
+        }
+        return result
     }
 
     // MARK: - Vimeo Resolver
 
     private static func extractVimeoID(from url: URL) -> String? {
         guard let host = url.host?.lowercased(), host.contains("vimeo.com") else { return nil }
-        let numeric = url.pathComponents.reversed().first { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
-        return numeric
+        return url.pathComponents.reversed().first { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
     }
 
     private static func resolveVimeo(videoID: String) async throws -> ResolvedOnlineVideo {
@@ -357,21 +533,63 @@ enum OnlineVideoResolver {
         let request = root["request"] as? [String: Any]
         let files = request?["files"] as? [String: Any]
 
-        // Prefer HLS CDN
+        var qualities: [OnlineVideoQuality] = []
+        if let prog = files?["progressive"] as? [[String: Any]] {
+            for (idx, p) in prog.enumerated() {
+                if let urlStr = p["url"] as? String, let u = URL(string: urlStr) {
+                    let h = p["height"] as? Int ?? 720
+                    let fps = p["fps"] as? Int ?? 30
+                    qualities.append(OnlineVideoQuality(
+                        id: "vimeo-\(h)-\(idx)",
+                        label: "\(h)p",
+                        height: h,
+                        fps: fps,
+                        url: u,
+                        needsExternalAudio: false
+                    ))
+                }
+            }
+            qualities.sort { $0.height > $1.height }
+        }
+
         if let hls = files?["hls"] as? [String: Any],
            let cdns = hls["cdns"] as? [String: [String: Any]],
            let firstCDN = cdns.values.first,
            let urlStr = firstCDN["url"] as? String,
            let streamURL = URL(string: urlStr) {
-            return ResolvedOnlineVideo(videoURL: streamURL, audioURL: nil, title: title, httpHeaders: [:])
+            qualities.insert(OnlineVideoQuality(
+                id: "vimeo-hls",
+                label: "自動（HLS）",
+                height: 0,
+                fps: 0,
+                url: streamURL,
+                needsExternalAudio: false
+            ), at: 0)
+            return ResolvedOnlineVideo(
+                videoURL: streamURL,
+                audioURL: nil,
+                title: title,
+                httpHeaders: [:],
+                qualities: qualities,
+                selectedQualityId: "vimeo-hls",
+                audioTracks: [],
+                selectedAudioId: nil,
+                captionTracks: []
+            )
         }
 
-        // Fallback progressive MP4
-        if let prog = files?["progressive"] as? [[String: Any]] {
-            let best = prog.sorted { ($0["height"] as? Int ?? 0) > ($1["height"] as? Int ?? 0) }.first
-            if let urlStr = best?["url"] as? String, let mp4URL = URL(string: urlStr) {
-                return ResolvedOnlineVideo(videoURL: mp4URL, audioURL: nil, title: title, httpHeaders: [:])
-            }
+        if let best = qualities.first {
+            return ResolvedOnlineVideo(
+                videoURL: best.url,
+                audioURL: nil,
+                title: title,
+                httpHeaders: [:],
+                qualities: qualities,
+                selectedQualityId: best.id,
+                audioTracks: [],
+                selectedAudioId: nil,
+                captionTracks: []
+            )
         }
         throw OnlineVideoResolveError.unsupportedOrUnavailable("找不到可播放的 Vimeo 串流")
     }
@@ -393,7 +611,6 @@ enum OnlineVideoResolver {
         }
 
         let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-        // If the server already returned a direct video/audio/playlist MIME type, play directly
         if contentType.hasPrefix("video/") || contentType.hasPrefix("audio/") || contentType.contains("mpegurl") || contentType.contains("dash+xml") {
             return nil
         }
@@ -420,7 +637,12 @@ enum OnlineVideoResolver {
                     videoURL: resolvedURL,
                     audioURL: nil,
                     title: pageTitle.trimmingCharacters(in: .whitespacesAndNewlines),
-                    httpHeaders: ["Referer": url.absoluteString]
+                    httpHeaders: ["Referer": url.absoluteString],
+                    qualities: [],
+                    selectedQualityId: nil,
+                    audioTracks: [],
+                    selectedAudioId: nil,
+                    captionTracks: []
                 )
             }
         }

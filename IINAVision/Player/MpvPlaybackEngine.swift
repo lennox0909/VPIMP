@@ -332,6 +332,15 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
+    func addExternalAudio(urlString: String, select: Bool = true) {
+        mpvQueue.async { [weak self] in
+            guard let self, let mpv = self.mpv else { return }
+            self.currentExternalAudioURL = urlString
+            self.command(["audio-add", urlString, select ? "select" : "auto"])
+            self.refreshTrackList(handle: mpv)
+        }
+    }
+
     func addExternalSubtitle(path: String, select: Bool = false) {
         mpvQueue.async { [weak self] in
             guard let self, let mpv = self.mpv else { return }

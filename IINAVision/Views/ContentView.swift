@@ -389,7 +389,45 @@ struct ContentView: View {
 
                 Spacer()
 
-                if !viewModel.audioTracks.isEmpty {
+                if !viewModel.onlineVideoQualities.isEmpty {
+                    let activeQualityLabel = viewModel.onlineVideoQualities
+                        .first(where: { $0.id == viewModel.selectedOnlineQualityId })?.label ?? "畫質"
+                    Menu {
+                        ForEach(viewModel.onlineVideoQualities) { quality in
+                            Button {
+                                viewModel.selectOnlineQuality(quality)
+                            } label: {
+                                if quality.id == viewModel.selectedOnlineQualityId {
+                                    Label(quality.label, systemImage: "checkmark")
+                                } else {
+                                    Text(quality.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(activeQualityLabel, systemImage: "4k.tv")
+                            .font(.subheadline)
+                    }
+                }
+
+                if !viewModel.onlineAudioTracks.isEmpty {
+                    Menu {
+                        ForEach(viewModel.onlineAudioTracks) { track in
+                            Button {
+                                viewModel.selectOnlineAudioTrack(track)
+                            } label: {
+                                if track.id == viewModel.selectedOnlineAudioId {
+                                    Label(track.label, systemImage: "checkmark")
+                                } else {
+                                    Text(track.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("語音", systemImage: "waveform")
+                            .font(.subheadline)
+                    }
+                } else if !viewModel.audioTracks.isEmpty {
                     Menu {
                         ForEach(viewModel.audioTracks) { track in
                             Button {
@@ -416,22 +454,42 @@ struct ContentView: View {
                     }
                     Divider()
                     Button {
-                        viewModel.selectSubtitleTrack(0)
+                        viewModel.selectOnlineCaptionTrack(nil)
                     } label: {
-                        if viewModel.selectedSubtitleTrackId == 0 {
+                        if viewModel.selectedSubtitleTrackId == 0 && viewModel.selectedOnlineCaptionId == nil {
                             Label("關閉字幕", systemImage: "checkmark")
                         } else {
                             Text("關閉字幕")
                         }
                     }
-                    ForEach(viewModel.subtitleTracks) { track in
-                        Button {
-                            viewModel.selectSubtitleTrack(track.id)
-                        } label: {
-                            if track.id == viewModel.selectedSubtitleTrackId {
-                                Label(track.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(track.displayName)
+                    if !viewModel.onlineCaptionTracks.isEmpty {
+                        Section("線上字幕") {
+                            ForEach(viewModel.onlineCaptionTracks) { cap in
+                                Button {
+                                    viewModel.selectOnlineCaptionTrack(cap)
+                                } label: {
+                                    if cap.id == viewModel.selectedOnlineCaptionId {
+                                        Label(cap.label, systemImage: "checkmark")
+                                    } else {
+                                        Text(cap.label)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !viewModel.subtitleTracks.isEmpty {
+                        Section("已載入字幕軌") {
+                            ForEach(viewModel.subtitleTracks) { track in
+                                Button {
+                                    viewModel.selectedOnlineCaptionId = nil
+                                    viewModel.selectSubtitleTrack(track.id)
+                                } label: {
+                                    if track.id == viewModel.selectedSubtitleTrackId {
+                                        Label(track.displayName, systemImage: "checkmark")
+                                    } else {
+                                        Text(track.displayName)
+                                    }
+                                }
                             }
                         }
                     }
