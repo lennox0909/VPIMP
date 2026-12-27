@@ -78,6 +78,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     private var currentTargetURL: String?
     private var currentHttpHeaders: [String: String] = [:]
     private var currentExternalAudioURL: String?
+    private var pendingExternalAudioToAttach: String?
     private var lastKnownTimeSec: Double = 0.0
     private var desiredRate: Float = 1.0
     private var desiredPaused: Bool = false
@@ -599,17 +600,28 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         startSec: Double
     ) {
         guard let mpv else { return }
-        if httpHeaders.isEmpty {
+        // Set User-Agent via dedicated `user-agent` option so commas inside UA strings (e.g. "iPhone16,2")
+        // are NEVER split by libmpv's comma-delimited `http-header-fields` parser!
+        var otherHeaders: [String: String] = [:]
+        var customUA: String? = nil
+        for (k, v) in httpHeaders {
+            if k.lowercased() == "user-agent" {
+                customUA = v
+            } else {
+                otherHeaders[k] = v
+            }
+        }
+        mpv_set_option_string(mpv, "user-agent", customUA ?? "libmpv")
+        if otherHeaders.isEmpty {
             mpv_set_option_string(mpv, "http-header-fields", "")
         } else {
-            let joined = httpHeaders.map { "\($0.key): \($0.value)" }.joined(separator: ",")
+            let joined = otherHeaders.map { "\($0.key): \($0.value)" }.joined(separator: ",")
             mpv_set_option_string(mpv, "http-header-fields", joined)
         }
-        if let audioURL = externalAudioURL, !audioURL.isEmpty {
-            mpv_set_option_string(mpv, "audio-files", audioURL)
-        } else {
-            mpv_set_option_string(mpv, "audio-files", "")
-        }
+        // Always clear `audio-files` here; external HTTPS audio tracks are attached via `audio-add`
+        // in MPV_EVENT_FILE_LOADED because `audio-files` splits POSIX paths on `:` (breaking "https://")!
+        mpv_set_option_string(mpv, "audio-files", "")
+        self.pendingExternalAudioToAttach = externalAudioURL
 
         // Dedicated smoothness profile for WMV / ASF (VC-1 / WMV3 software-decoded streams)
         let cleanPath = urlString.components(separatedBy: "?").first?.lowercased() ?? urlString.lowercased()
@@ -651,6 +663,11 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
         switch event.event_id {
         case MPV_EVENT_FILE_LOADED:
+            // Attach separate HTTPS audio track (e.g. YouTube 4K adaptive audio) via `audio-add`
+            if let extAudio = pendingExternalAudioToAttach, !extAudio.isEmpty {
+                pendingExternalAudioToAttach = nil
+                command(["audio-add", extAudio, "select"])
+            }
             // Re-apply user-selected audio/subtitle tracks & speed after 2D <-> 3D backend switch
             if let aid = desiredAudioTrackId {
                 mpv_set_property_string(handle, "aid", aid <= 0 ? "no" : "\(aid)")

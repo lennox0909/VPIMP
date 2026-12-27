@@ -165,6 +165,7 @@ enum OnlineVideoResolver {
     private struct InnerTubeClientSpec {
         let name: String
         let clientName: String
+        let clientNameId: String
         let clientVersion: String
         let userAgent: String
         let deviceMake: String?
@@ -175,9 +176,11 @@ enum OnlineVideoResolver {
     }
 
     private static let youtubeClients: [InnerTubeClientSpec] = [
+        // 1. iOS iPhone client: verified 2160p 60fps adaptive video + audio with HTTP 206 OK
         InnerTubeClientSpec(
             name: "IOS",
             clientName: "IOS",
+            clientNameId: "5",
             clientVersion: "20.10.4",
             userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             deviceMake: "Apple",
@@ -186,20 +189,24 @@ enum OnlineVideoResolver {
             osVersion: "18.3.2.22D82",
             androidSdkVersion: nil
         ),
+        // 2. visionOS client fallback: verified 206 OK direct MP4 + M4A
         InnerTubeClientSpec(
-            name: "ANDROID_VR",
-            clientName: "ANDROID_VR",
-            clientVersion: "1.61.48",
-            userAgent: "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            deviceMake: "Oculus",
-            deviceModel: "Quest 3",
-            osName: "Android",
-            osVersion: "12L",
-            androidSdkVersion: 32
+            name: "VISIONOS",
+            clientName: "IOS",
+            clientNameId: "5",
+            clientVersion: "20.10.4",
+            userAgent: "com.google.ios.youtube/20.10.4 (RealityDevice14,1; U; CPU iOS 18_0 like Mac OS X;)",
+            deviceMake: "Apple",
+            deviceModel: "RealityDevice14,1",
+            osName: "visionOS",
+            osVersion: "2.0",
+            androidSdkVersion: nil
         ),
+        // 3. Android mobile fallback
         InnerTubeClientSpec(
             name: "ANDROID",
             clientName: "ANDROID",
+            clientNameId: "3",
             clientVersion: "20.10.38",
             userAgent: "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
             deviceMake: nil,
@@ -208,16 +215,18 @@ enum OnlineVideoResolver {
             osVersion: "14",
             androidSdkVersion: 34
         ),
+        // 4. Android VR fallback
         InnerTubeClientSpec(
-            name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            clientVersion: "2.0",
-            userAgent: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-            deviceMake: nil,
-            deviceModel: nil,
-            osName: nil,
-            osVersion: nil,
-            androidSdkVersion: nil
+            name: "ANDROID_VR",
+            clientName: "ANDROID_VR",
+            clientNameId: "28",
+            clientVersion: "1.61.48",
+            userAgent: "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            deviceMake: "Oculus",
+            deviceModel: "Quest 3",
+            osName: "Android",
+            osVersion: "12L",
+            androidSdkVersion: 32
         )
     ]
 
@@ -278,7 +287,8 @@ enum OnlineVideoResolver {
         req.timeoutInterval = 12
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        req.setValue(client.clientNameId, forHTTPHeaderField: "X-YouTube-Client-Name")
+        req.setValue(client.clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
         req.httpBody = try JSONSerialization.data(withJSONObject: bodyDict)
 
         let (data, response) = try await URLSession.shared.data(for: req)
