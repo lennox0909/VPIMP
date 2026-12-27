@@ -2,13 +2,12 @@ import SwiftUI
 
 @main
 struct IINAVisionApp: App {
-    static let mainWindowID = "MainControlWindow"
     static let stereoWindowID = "StereoScreenWindow"
 
     @State private var viewModel = SpatialPlayerViewModel()
 
     var body: some Scene {
-        WindowGroup(id: Self.mainWindowID) {
+        WindowGroup {
             ContentView(viewModel: viewModel)
         }
         .windowStyle(.plain)

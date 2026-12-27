@@ -1,7 +1,6 @@
 import CoreVideo
 import Foundation
 import Observation
-import UIKit
 
 @Observable
 @MainActor
@@ -50,12 +49,9 @@ final class SpatialPlayerViewModel {
     var viewingMode: SpatialViewingMode = .aiStereo3D
     var isStereoWindowOpen: Bool = false
     var isControlWindowOpen: Bool = true
-    /// True when the user intentionally hid the main library window to watch on the giant screen with its bottom ornament.
-    var isMainWindowMinimizedForCinema: Bool = false
     var isSwitchingDisplaySurface: Bool = false
     var requestedWindowScalePreset: Float? = nil
     var aiSettings = AIDepthSettings()
-    weak var playbackWindowScene: UIWindowScene?
 
     // Watch history, favorites & active media metadata
     var historyItems: [WatchHistoryItem] = []
