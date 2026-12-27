@@ -10,6 +10,7 @@ struct IINAVisionApp: App {
         WindowGroup {
             ContentView(viewModel: viewModel)
         }
+        .windowStyle(.plain)
         .defaultSize(width: 720, height: 340)
 
         WindowGroup(id: Self.stereoWindowID) {

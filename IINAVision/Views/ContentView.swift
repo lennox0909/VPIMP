@@ -9,6 +9,13 @@ private enum VisionMainTab: Hashable {
     case settings
 }
 
+private enum ControlWindowStyle: String, CaseIterable, Identifiable {
+    case dark = "暗色系"
+    case glass = "標準玻璃"
+
+    var id: String { rawValue }
+}
+
 struct ContentView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.openWindow) private var openWindow
@@ -18,6 +25,22 @@ struct ContentView: View {
     @State private var selectedTab: VisionMainTab = .player
     @State private var showFileImporter = false
     @State private var showSubtitleImporter = false
+    @State private var showAppearancePopover = false
+
+    @AppStorage("io.iina.vision.control_window_style") private var windowStyleRaw: String = ControlWindowStyle.dark.rawValue
+    @AppStorage("io.iina.vision.control_window_opacity") private var playbackWindowOpacity: Double = 0.85
+
+    private var controlWindowStyle: ControlWindowStyle {
+        ControlWindowStyle(rawValue: windowStyleRaw) ?? .dark
+    }
+
+    private var isPlayingNow: Bool {
+        viewModel.currentURL != nil
+    }
+
+    private var effectiveOpacity: Double {
+        isPlayingNow ? max(0.20, min(1.0, playbackWindowOpacity)) : 1.0
+    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -58,6 +81,25 @@ struct ContentView: View {
                 }
                 .tag(VisionMainTab.settings)
         }
+        .background {
+            if controlWindowStyle == .dark {
+                RoundedRectangle(cornerRadius: 34, style: .continuous)
+                    .fill(Color(white: 0.05).opacity(isPlayingNow ? max(0.18, playbackWindowOpacity * 0.92) : 0.88))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 34, style: .continuous)
+                            .stroke(Color.white.opacity(isPlayingNow ? 0.08 * effectiveOpacity : 0.14), lineWidth: 1)
+                    )
+            } else {
+                Color.clear
+                    .glassBackgroundEffect(in: .rect(cornerRadius: 34))
+                    .opacity(effectiveOpacity)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .opacity(isPlayingNow ? max(0.25, effectiveOpacity) : 1.0)
+        .preferredColorScheme(controlWindowStyle == .dark ? .dark : nil)
+        .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
+        .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
             syncDisplaySurface()
         }
@@ -143,6 +185,18 @@ struct ContentView: View {
                 Spacer(minLength: 8)
 
                 Button {
+                    showAppearancePopover.toggle()
+                } label: {
+                    Image(systemName: controlWindowStyle == .dark ? "moon.fill" : "circle.lefthalf.filled")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("調整視窗暗色系與透明度")
+                .popover(isPresented: $showAppearancePopover, arrowEdge: .top) {
+                    windowAppearancePopover
+                }
+
+                Button {
                     showFileImporter = true
                 } label: {
                     Label("開啟影片", systemImage: "folder")
@@ -164,6 +218,12 @@ struct ContentView: View {
         .padding(.vertical, 14)
     }
 
+    private var cardBackgroundStyle: AnyShapeStyle {
+        controlWindowStyle == .dark
+            ? AnyShapeStyle(Color.white.opacity(0.07))
+            : AnyShapeStyle(.ultraThinMaterial)
+    }
+
     private var emptyStateView: some View {
         VStack(spacing: 10) {
             Image(systemName: "view.3d")
@@ -179,7 +239,7 @@ struct ContentView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: 180)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(cardBackgroundStyle, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var compactSettingsPanel: some View {
@@ -206,7 +266,7 @@ struct ContentView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 196)
+                    .frame(width: 228)
                 }
             }
             .toggleStyle(.switch)
@@ -240,7 +300,7 @@ struct ContentView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(cardBackgroundStyle, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var playbackControlBar: some View {
@@ -326,7 +386,44 @@ struct ContentView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(cardBackgroundStyle, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var windowAppearancePopover: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("控制視窗外觀")
+                .font(.headline)
+
+            Picker("外觀風格", selection: $windowStyleRaw) {
+                ForEach(ControlWindowStyle.allCases) { style in
+                    Text(style.rawValue).tag(style.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("播放時透明度")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(Int(playbackWindowOpacity * 100))%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                }
+                Slider(value: $playbackWindowOpacity, in: 0.20...1.0, step: 0.05)
+                HStack(spacing: 8) {
+                    ForEach([(label: "低調 30%", val: 0.30), (label: "柔和 60%", val: 0.60), (label: "標準 100%", val: 1.0)], id: \.label) { preset in
+                        Button(preset.label) {
+                            playbackWindowOpacity = preset.val
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(width: 290)
     }
 
     private func syncDisplaySurface() {
