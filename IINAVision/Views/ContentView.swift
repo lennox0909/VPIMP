@@ -115,11 +115,23 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showURLSheet) {
             VStack(spacing: 16) {
-                Text("開啟網路串流（HTTP / WebDAV / HLS）")
+                Text("開啟網路串流（YouTube / Vimeo / HTTP / HLS）")
                     .font(.headline)
-                TextField("https://... 或 http://192.168.x.x/movie.mp4", text: $urlInputText)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
+                HStack(spacing: 8) {
+                    TextField("https://youtu.be/... 或 YouTube / 影片直連網址", text: $urlInputText)
+                        .textFieldStyle(.roundedBorder)
+                        .autocorrectionDisabled()
+                    Button("貼上") {
+                        if let str = UIPasteboard.general.string {
+                            urlInputText = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Text("支援 YouTube（含 Shorts／直播／4K）、Vimeo、HLS (.m3u8) 及一般影片網址")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 HStack {
                     Button("取消") { showURLSheet = false }
                     Spacer()
@@ -134,7 +146,7 @@ struct ContentView: View {
                 }
             }
             .padding(28)
-            .frame(width: 480)
+            .frame(width: 540)
         }
     }
 

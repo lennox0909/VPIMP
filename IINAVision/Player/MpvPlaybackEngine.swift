@@ -77,6 +77,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
     // Remember active media & user selections so switching 2D GPU <-> 3D RealityKit resumes seamlessly
     private var currentTargetURL: String?
     private var currentHttpHeaders: [String: String] = [:]
+    private var currentExternalAudioURL: String?
     private var lastKnownTimeSec: Double = 0.0
     private var desiredRate: Float = 1.0
     private var desiredPaused: Bool = false
@@ -223,7 +224,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     // MARK: - Playback Controls
 
-    func load(urlString: String, httpHeaders: [String: String] = [:], startPositionSec: Double = 0.0) {
+    func load(
+        urlString: String,
+        httpHeaders: [String: String] = [:],
+        externalAudioURL: String? = nil,
+        startPositionSec: Double = 0.0
+    ) {
         // Clear previous video's pixel buffer dimensions so the new video never inherits the old aspect ratio
         frameState.withLock { state in
             state.width = 0
@@ -237,6 +243,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             guard let self else { return }
             self.currentTargetURL = urlString
             self.currentHttpHeaders = httpHeaders
+            self.currentExternalAudioURL = externalAudioURL
             self.lastKnownTimeSec = startPositionSec
             self.desiredPaused = false
             self.desiredAudioTrackId = nil
@@ -252,7 +259,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
                 }
             }
 
-            self.issueLoadLocked(urlString: urlString, httpHeaders: httpHeaders, startSec: startPositionSec)
+            self.issueLoadLocked(
+                urlString: urlString,
+                httpHeaders: httpHeaders,
+                externalAudioURL: externalAudioURL,
+                startSec: startPositionSec
+            )
         }
     }
 
@@ -546,7 +558,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }, wakeupCtx)
 
         if let url = currentTargetURL {
-            issueLoadLocked(urlString: url, httpHeaders: currentHttpHeaders, startSec: lastKnownTimeSec)
+            issueLoadLocked(
+                urlString: url,
+                httpHeaders: currentHttpHeaders,
+                externalAudioURL: currentExternalAudioURL,
+                startSec: lastKnownTimeSec
+            )
         }
     }
 
@@ -566,13 +583,23 @@ final class MpvPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    private func issueLoadLocked(urlString: String, httpHeaders: [String: String], startSec: Double) {
+    private func issueLoadLocked(
+        urlString: String,
+        httpHeaders: [String: String],
+        externalAudioURL: String? = nil,
+        startSec: Double
+    ) {
         guard let mpv else { return }
         if httpHeaders.isEmpty {
             mpv_set_option_string(mpv, "http-header-fields", "")
         } else {
             let joined = httpHeaders.map { "\($0.key): \($0.value)" }.joined(separator: ",")
             mpv_set_option_string(mpv, "http-header-fields", joined)
+        }
+        if let audioURL = externalAudioURL, !audioURL.isEmpty {
+            mpv_set_option_string(mpv, "audio-files", audioURL)
+        } else {
+            mpv_set_option_string(mpv, "audio-files", "")
         }
 
         // Dedicated smoothness profile for WMV / ASF (VC-1 / WMV3 software-decoded streams)

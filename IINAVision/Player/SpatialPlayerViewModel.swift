@@ -304,7 +304,7 @@ final class SpatialPlayerViewModel {
         releaseSecurityScope()
         activeMediaKey = "url:\(url.absoluteString)"
         activeSourceType = .url
-        activeSourceLabel = "網路串流"
+        activeSourceLabel = OnlineVideoResolver.isYouTubeURL(url) ? "YouTube" : "網路串流"
         activeBookmarkData = nil
         activeDirectURLString = url.absoluteString
         activeServerId = nil
@@ -312,8 +312,24 @@ final class SpatialPlayerViewModel {
         activeNetworkServer = nil
         activeLocalVideoURL = nil
 
-        let title = url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent
-        startPlayback(targetString: url.absoluteString, displayURL: url, title: title)
+        let maxH = aiSettings.resolutionCap.maxHeight
+        showBanner("正在解析串流網址…")
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let resolved = try await OnlineVideoResolver.resolve(url: url, maxHeight: maxH)
+                self.startPlayback(
+                    targetString: resolved.videoURL.absoluteString,
+                    httpHeaders: resolved.httpHeaders,
+                    externalAudioURL: resolved.audioURL?.absoluteString,
+                    displayURL: url,
+                    title: resolved.title
+                )
+            } catch {
+                AppLogger.shared.log(.error, category: "OnlineVideo", "網址解析失敗：\(error.localizedDescription)")
+                self.showBanner("解析失敗：\(error.localizedDescription)")
+            }
+        }
     }
 
     func loadNetworkFile(server: NetworkServer, remotePath: String, fileName: String) async throws {
@@ -462,6 +478,7 @@ final class SpatialPlayerViewModel {
     private func startPlayback(
         targetString: String,
         httpHeaders: [String: String] = [:],
+        externalAudioURL: String? = nil,
         displayURL: URL,
         title: String
     ) {
@@ -515,7 +532,12 @@ final class SpatialPlayerViewModel {
             height: aiSettings.resolutionCap.maxHeight
         )
         mpvEngine.attachRealityKitMode()
-        mpvEngine.load(urlString: targetString, httpHeaders: httpHeaders, startPositionSec: resumeSec)
+        mpvEngine.load(
+            urlString: targetString,
+            httpHeaders: httpHeaders,
+            externalAudioURL: externalAudioURL,
+            startPositionSec: resumeSec
+        )
     }
 
     func stopPlaybackAndSave() {

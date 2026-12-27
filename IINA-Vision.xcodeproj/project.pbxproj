@@ -27,6 +27,7 @@
 		25581556968D0413AA8A4D81 /* ByteReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65B4C38B323A7EE6D8B1A8CA /* ByteReader.swift */; };
 		280267517C56C2A1961B6808 /* FileFsLabelInformation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A94922DDE7F397BE2A9D67E /* FileFsLabelInformation.swift */; };
 		2892A9A64BE0C78F46164495 /* DepthAnythingV2SmallF16.mlpackage in Sources */ = {isa = PBXBuildFile; fileRef = D54977DA25E7AEC5B2F315F8 /* DepthAnythingV2SmallF16.mlpackage */; };
+		2CF7F15F8D8A0B554F086EB7 /* OnlineVideoResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4095D6EB08A187EE247F7CFB /* OnlineVideoResolver.swift */; };
 		2DFDD6435C44E4055572613B /* FilePositionInformation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4DC38AF618B3AD244395F0 /* FilePositionInformation.swift */; };
 		300534BDA607EBDB1245FB11 /* FileAlignmentInformation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5186E0D0FBBFF8429DBC7EF /* FileAlignmentInformation.swift */; };
 		332B5A671C061AB8B4487B93 /* BinaryConvertible.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B98059EDA5E27DE40C060C7 /* BinaryConvertible.swift */; };
@@ -179,6 +180,7 @@
 		3AAB9673EE421F23FC690A2F /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		3EC0F597D6A996B52DD545C1 /* MpvVideoSurfaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MpvVideoSurfaceView.swift; sourceTree = "<group>"; };
 		3F443D8A0B3F500DCA9904E3 /* AppLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLogger.swift; sourceTree = "<group>"; };
+		4095D6EB08A187EE247F7CFB /* OnlineVideoResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineVideoResolver.swift; sourceTree = "<group>"; };
 		454F8BDE7CEDBF76763A13A8 /* FileProxy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileProxy.swift; sourceTree = "<group>"; };
 		473C5AB67F44CDED48C6785D /* SetInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetInfo.swift; sourceTree = "<group>"; };
 		4AD451234174A1AF14974DC4 /* CoreML.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreML.framework; path = System/Library/Frameworks/CoreML.framework; sourceTree = SDKROOT; };
@@ -467,6 +469,7 @@
 				7556C51D578A29E9D8FB5725 /* LanServerDiscovery.swift */,
 				FACC416608C743EDC3FFAAAE /* LocalSmbStreamProxy.swift */,
 				7C80E5F61A498EFEAC32E9CE /* NetworkModels.swift */,
+				4095D6EB08A187EE247F7CFB /* OnlineVideoResolver.swift */,
 				2E0F5BCC5DC6AF664C3D4D3E /* SmbService.swift */,
 				E631C69108CB157561E83BD3 /* WebDavService.swift */,
 			);
@@ -829,6 +832,7 @@
 				B50828F36E8D5D18BD2B13BC /* Native4KHardwareEngine.swift in Sources */,
 				59D6CAFC8DB0779B6C4151AA /* NetworkBrowserView.swift in Sources */,
 				1A90B374E154D17AD14C31DB /* NetworkModels.swift in Sources */,
+				2CF7F15F8D8A0B554F086EB7 /* OnlineVideoResolver.swift in Sources */,
 				3F929FA1C247C8004DE200DB /* PerformanceMonitor.swift in Sources */,
 				5316E599EF83AB799D79EFBB /* SettingsView.swift in Sources */,
 				24BD08ECC98F466ECBF8E48F /* SmbService.swift in Sources */,
