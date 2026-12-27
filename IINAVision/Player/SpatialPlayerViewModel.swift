@@ -1,6 +1,7 @@
 import CoreVideo
 import Foundation
 import Observation
+import UIKit
 
 @Observable
 @MainActor
@@ -52,6 +53,12 @@ final class SpatialPlayerViewModel {
     var isSwitchingDisplaySurface: Bool = false
     var requestedWindowScalePreset: Float? = nil
     var aiSettings = AIDepthSettings()
+    weak var playbackWindowScene: UIWindowScene?
+
+    func bringVideoWindowToFront() {
+        guard let session = playbackWindowScene?.session else { return }
+        UIApplication.shared.requestSceneSessionActivation(session, userActivity: nil, options: nil, errorHandler: nil)
+    }
 
     // Watch history, favorites & active media metadata
     var historyItems: [WatchHistoryItem] = []

@@ -123,6 +123,7 @@ struct StereoScreenWindowView: View {
             WindowSceneAccessor { ws in
                 if playbackWindowScene !== ws {
                     playbackWindowScene = ws
+                    viewModel.playbackWindowScene = ws
                     syncWindowAspectRatio(to: viewModel.videoAspectRatio, on: ws)
                 }
             }
@@ -223,6 +224,7 @@ struct StereoScreenWindowView: View {
     private func closePlaybackSurface() {
         pipeline.stop(viewModel: viewModel)
         viewModel.isStereoWindowOpen = false
+        viewModel.playbackWindowScene = nil
         if viewModel.currentURL != nil || viewModel.isPlaying {
             viewModel.stopPlaybackAndSave()
         }

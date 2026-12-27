@@ -51,6 +51,7 @@ struct ContentView: View {
 
     @AppStorage("io.iina.vision.control_window_style") private var windowStyleRaw: String = ControlWindowStyle.dark.rawValue
     @AppStorage("io.iina.vision.control_window_opacity") private var playbackWindowOpacity: Double = 0.85
+    @AppStorage("io.iina.vision.keep_control_behind_video") private var keepControlBehindVideo: Bool = false
 
     private var controlWindowStyle: ControlWindowStyle {
         ControlWindowStyle(rawValue: windowStyleRaw) ?? .dark
@@ -62,6 +63,10 @@ struct ContentView: View {
 
     private var effectiveOpacity: Double {
         isPlayingNow ? max(0.20, min(1.0, playbackWindowOpacity)) : 1.0
+    }
+
+    private var behindVideoZOffset: CGFloat {
+        (isPlayingNow && keepControlBehindVideo) ? -320 : 0
     }
 
     var body: some View {
@@ -103,6 +108,7 @@ struct ContentView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         .opacity(isPlayingNow ? max(0.25, effectiveOpacity) : 1.0)
+        .offset(z: behindVideoZOffset)
         .ornament(
             visibility: .visible,
             attachmentAnchor: .scene(.leading),
@@ -110,10 +116,25 @@ struct ContentView: View {
         ) {
             sidebarOrnament
                 .padding(.trailing, 18)
+                .offset(z: behindVideoZOffset)
         }
         .preferredColorScheme(controlWindowStyle == .dark ? .dark : nil)
         .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
         .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
+        .animation(.easeInOut(duration: 0.25), value: keepControlBehindVideo)
+        .animation(.easeInOut(duration: 0.25), value: isPlayingNow)
+        .onChange(of: keepControlBehindVideo) { _, enabled in
+            if enabled, isPlayingNow {
+                viewModel.bringVideoWindowToFront()
+            }
+        }
+        .onChange(of: viewModel.isStereoWindowOpen) { _, isOpen in
+            if isOpen, keepControlBehindVideo {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    viewModel.bringVideoWindowToFront()
+                }
+            }
+        }
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
             syncDisplaySurface()
         }
@@ -480,9 +501,22 @@ struct ContentView: View {
                     }
                 }
             }
+
+            Divider()
+
+            Toggle(isOn: $keepControlBehindVideo) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("播放時保持在影片後方")
+                        .font(.subheadline)
+                    Text("播放介面與側邊選單會退至影片畫面後方，避免遮擋視線")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
         }
         .padding(18)
-        .frame(width: 290)
+        .frame(width: 310)
     }
 
     private func syncDisplaySurface() {
