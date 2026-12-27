@@ -1,5 +1,4 @@
 {
-  "originHash" : "cf948100b9a3d0683885b18eac0ee95b804d076eee78ce8b1edb7a838c19f5ae",
   "pins" : [
     {
       "identity" : "mpvkit",
@@ -9,16 +8,7 @@
         "revision" : "a92e5605ec66108cb9d11ec8e5d9165feba0b255",
         "version" : "1.1.1"
       }
-    },
-    {
-      "identity" : "smbclient",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/kishikawakatsumi/SMBClient.git",
-      "state" : {
-        "revision" : "e636c2b2458930770932a36d311ec9d478575b90",
-        "version" : "0.3.1"
-      }
     }
   ],
-  "version" : 3
+  "version" : 2
 }

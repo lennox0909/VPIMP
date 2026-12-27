@@ -11,8 +11,6 @@ private enum VisionMainTab: Hashable {
 
 struct ContentView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
-    @Environment(\.openImmersiveSpace) private var openImmersiveSpace
-    @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
@@ -20,8 +18,6 @@ struct ContentView: View {
     @State private var selectedTab: VisionMainTab = .player
     @State private var showFileImporter = false
     @State private var showSubtitleImporter = false
-    @State private var showURLSheet = false
-    @State private var urlInputText = ""
     @State private var showDebugTelemetry = true
 
     var body: some View {
@@ -88,12 +84,6 @@ struct ContentView: View {
             viewModel.isControlWindowOpen = false
             viewModel.stopPlaybackAndSave()
             dismissWindow(id: IINAVisionApp.stereoWindowID)
-            Task {
-                if viewModel.isImmersiveSpaceOpen {
-                    await dismissImmersiveSpace()
-                    viewModel.isImmersiveSpaceOpen = false
-                }
-            }
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -112,41 +102,6 @@ struct ContentView: View {
             if case .success(let urls) = result, let url = urls.first {
                 viewModel.loadExternalSubtitleFile(url: url)
             }
-        }
-        .sheet(isPresented: $showURLSheet) {
-            VStack(spacing: 16) {
-                Text("開啟網路串流（YouTube / Vimeo / HTTP / HLS）")
-                    .font(.headline)
-                HStack(spacing: 8) {
-                    TextField("https://youtu.be/... 或 YouTube / 影片直連網址", text: $urlInputText)
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                    Button("貼上") {
-                        if let str = UIPasteboard.general.string {
-                            urlInputText = str.trimmingCharacters(in: .whitespacesAndNewlines)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                }
-                Text("支援 YouTube（含 Shorts／直播／4K）、Vimeo、HLS (.m3u8) 及一般影片網址")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack {
-                    Button("取消") { showURLSheet = false }
-                    Spacer()
-                    Button("開始播放") {
-                        if let url = URL(string: urlInputText.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                            viewModel.loadDirectURL(url: url)
-                            showURLSheet = false
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(URL(string: urlInputText.trimmingCharacters(in: .whitespacesAndNewlines)) == nil)
-                }
-            }
-            .padding(28)
-            .frame(width: 540)
         }
     }
 
@@ -195,45 +150,6 @@ struct ContentView: View {
                 .buttonStyle(.bordered)
                 .tint(showDebugTelemetry ? .green : .secondary)
                 .controlSize(.small)
-
-                Button {
-                    showURLSheet = true
-                } label: {
-                    Label("串流網址", systemImage: "network")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-
-            // 4-mode Spatial & AI 3D Mode Switcher (always pinned & fully clickable)
-            HStack(spacing: 10) {
-                ForEach(SpatialViewingMode.allCases) { mode in
-                    let selected = viewModel.viewingMode == mode
-                    Button {
-                        Task { await switchViewingMode(to: mode) }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: mode.systemImage)
-                                .font(.callout)
-                            Text(mode.rawValue)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 8)
-                        .background(
-                            selected ? Color.blue.opacity(0.30) : Color.white.opacity(0.07),
-                            in: RoundedRectangle(cornerRadius: 12)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12)
-                                .stroke(selected ? Color.blue : Color.clear, lineWidth: 1.5)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
             }
             .fixedSize(horizontal: false, vertical: true)
 
@@ -266,9 +182,9 @@ struct ContentView: View {
             Image(systemName: "view.3d")
                 .font(.system(size: 54))
                 .foregroundStyle(.blue)
-            Text("將普通 2D 影片即時轉為 AI 3D 與沉浸式巨幕")
+            Text("將普通 2D 影片即時轉為 AI 3D 平面巨幕")
                 .font(.title3.bold())
-            Text("開啟本機影片或切到左側「網路串流」連線區網 NAS，即可一鍵切換 AI 3D 立體、弧形巨幕或 180° 沉浸模式。")
+            Text("開啟本機影片或切到左側「網路串流」連線區網 NAS，即可於平面巨幕享受原生 4K 與 AI 3D 立體觀影體驗。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -389,45 +305,7 @@ struct ContentView: View {
 
                 Spacer()
 
-                if !viewModel.onlineVideoQualities.isEmpty {
-                    let activeQualityLabel = viewModel.onlineVideoQualities
-                        .first(where: { $0.id == viewModel.selectedOnlineQualityId })?.label ?? "畫質"
-                    Menu {
-                        ForEach(viewModel.onlineVideoQualities) { quality in
-                            Button {
-                                viewModel.selectOnlineQuality(quality)
-                            } label: {
-                                if quality.id == viewModel.selectedOnlineQualityId {
-                                    Label(quality.label, systemImage: "checkmark")
-                                } else {
-                                    Text(quality.label)
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(activeQualityLabel, systemImage: "4k.tv")
-                            .font(.subheadline)
-                    }
-                }
-
-                if !viewModel.onlineAudioTracks.isEmpty {
-                    Menu {
-                        ForEach(viewModel.onlineAudioTracks) { track in
-                            Button {
-                                viewModel.selectOnlineAudioTrack(track)
-                            } label: {
-                                if track.id == viewModel.selectedOnlineAudioId {
-                                    Label(track.label, systemImage: "checkmark")
-                                } else {
-                                    Text(track.label)
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("語音", systemImage: "waveform")
-                            .font(.subheadline)
-                    }
-                } else if !viewModel.audioTracks.isEmpty {
+                if !viewModel.audioTracks.isEmpty {
                     Menu {
                         ForEach(viewModel.audioTracks) { track in
                             Button {
@@ -454,42 +332,22 @@ struct ContentView: View {
                     }
                     Divider()
                     Button {
-                        viewModel.selectOnlineCaptionTrack(nil)
+                        viewModel.selectSubtitleTrack(0)
                     } label: {
-                        if viewModel.selectedSubtitleTrackId == 0 && viewModel.selectedOnlineCaptionId == nil {
+                        if viewModel.selectedSubtitleTrackId == 0 {
                             Label("關閉字幕", systemImage: "checkmark")
                         } else {
                             Text("關閉字幕")
                         }
                     }
-                    if !viewModel.onlineCaptionTracks.isEmpty {
-                        Section("線上字幕") {
-                            ForEach(viewModel.onlineCaptionTracks) { cap in
-                                Button {
-                                    viewModel.selectOnlineCaptionTrack(cap)
-                                } label: {
-                                    if cap.id == viewModel.selectedOnlineCaptionId {
-                                        Label(cap.label, systemImage: "checkmark")
-                                    } else {
-                                        Text(cap.label)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if !viewModel.subtitleTracks.isEmpty {
-                        Section("已載入字幕軌") {
-                            ForEach(viewModel.subtitleTracks) { track in
-                                Button {
-                                    viewModel.selectedOnlineCaptionId = nil
-                                    viewModel.selectSubtitleTrack(track.id)
-                                } label: {
-                                    if track.id == viewModel.selectedSubtitleTrackId {
-                                        Label(track.displayName, systemImage: "checkmark")
-                                    } else {
-                                        Text(track.displayName)
-                                    }
-                                }
+                    ForEach(viewModel.subtitleTracks) { track in
+                        Button {
+                            viewModel.selectSubtitleTrack(track.id)
+                        } label: {
+                            if track.id == viewModel.selectedSubtitleTrackId {
+                                Label(track.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(track.displayName)
                             }
                         }
                     }
@@ -512,12 +370,6 @@ struct ContentView: View {
         }
         .padding(14)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    private func switchViewingMode(to mode: SpatialViewingMode) async {
-        viewModel.viewingMode = mode
-        viewModel.persistCurrentState()
-        syncDisplaySurface()
     }
 
     private func syncDisplaySurface() {

@@ -2,36 +2,20 @@ import Foundation
 
 enum SpatialViewingMode: String, CaseIterable, Identifiable, Codable {
     case aiStereo3D = "平面巨幕"
-    case immersiveCinema = "弧形巨幕"
 
     var id: String { rawValue }
 
     var systemImage: String {
-        switch self {
-        case .aiStereo3D: return "rectangle.inset.filled"
-        case .immersiveCinema: return "pano"
-        }
+        "rectangle.inset.filled"
     }
 
     var subtitle: String {
-        switch self {
-        case .aiStereo3D: return "懸浮電影院平面巨幕（支援原生月球環境與手指拖拉縮放）"
-        case .immersiveCinema: return "暗房弧形 IMAX 巨幕（支援手指拖移位置與雙手縮放）"
-        }
+        "懸浮電影院平面巨幕（支援原生月球環境與手指拖拉縮放）"
     }
 
-    var usesImmersiveSpace: Bool { true }
-
     init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        switch raw {
-        case "平面巨幕", "AI 3D 立體", "標準 2D 視窗":
-            self = .aiStereo3D
-        case "弧形巨幕", "AI 弧形巨幕", "180° 沉浸", "AI 180° 沉浸":
-            self = .immersiveCinema
-        default:
-            self = .aiStereo3D
-        }
+        _ = try? decoder.singleValueContainer().decode(String.self)
+        self = .aiStereo3D
     }
 }
 

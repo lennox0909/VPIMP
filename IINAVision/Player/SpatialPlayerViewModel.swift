@@ -46,17 +46,7 @@ final class SpatialPlayerViewModel {
     var selectedAudioTrackId: Int = 0
     var selectedSubtitleTrackId: Int = 0
 
-    // Online video (YouTube / Vimeo) selectable qualities, multi-language dubs & WebVTT captions
-    var onlineVideoQualities: [OnlineVideoQuality] = []
-    var selectedOnlineQualityId: String? = nil
-    var onlineAudioTracks: [OnlineAudioTrack] = []
-    var selectedOnlineAudioId: String? = nil
-    var onlineCaptionTracks: [OnlineCaptionTrack] = []
-    var selectedOnlineCaptionId: String? = nil
-    private var onlineHttpHeaders: [String: String] = [:]
-
     var viewingMode: SpatialViewingMode = .aiStereo3D
-    var isImmersiveSpaceOpen: Bool = false
     var isStereoWindowOpen: Bool = false
     var isControlWindowOpen: Bool = true
     var isSwitchingDisplaySurface: Bool = false
@@ -304,120 +294,8 @@ final class SpatialPlayerViewModel {
         activeRemotePath = nil
         activeNetworkServer = nil
         activeLocalVideoURL = url
-        clearOnlineStreamOptions()
 
         startPlayback(targetString: url.path, displayURL: url, title: url.lastPathComponent)
-    }
-
-    func loadDirectURL(url: URL) {
-        persistCurrentState()
-        releaseSecurityScope()
-        activeMediaKey = "url:\(url.absoluteString)"
-        activeSourceType = .url
-        activeSourceLabel = OnlineVideoResolver.isYouTubeURL(url) ? "YouTube" : "網路串流"
-        activeBookmarkData = nil
-        activeDirectURLString = url.absoluteString
-        activeServerId = nil
-        activeRemotePath = nil
-        activeNetworkServer = nil
-        activeLocalVideoURL = nil
-        clearOnlineStreamOptions()
-
-        let maxH = aiSettings.resolutionCap.maxHeight
-        showBanner("正在解析串流網址…")
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let resolved = try await OnlineVideoResolver.resolve(url: url, maxHeight: maxH)
-                self.onlineVideoQualities = resolved.qualities
-                self.selectedOnlineQualityId = resolved.selectedQualityId
-                self.onlineAudioTracks = resolved.audioTracks
-                self.selectedOnlineAudioId = resolved.selectedAudioId
-                self.onlineCaptionTracks = resolved.captionTracks
-                self.selectedOnlineCaptionId = nil
-                self.onlineHttpHeaders = resolved.httpHeaders
-
-                self.startPlayback(
-                    targetString: resolved.videoURL.absoluteString,
-                    httpHeaders: resolved.httpHeaders,
-                    externalAudioURL: resolved.audioURL?.absoluteString,
-                    displayURL: url,
-                    title: resolved.title
-                )
-
-                // Auto-select Traditional Chinese caption on YouTube if available
-                if let zhCaption = resolved.captionTracks.first(where: {
-                    let c = $0.languageCode.lowercased()
-                    return c == "zh-hant" || c == "zh-tw" || c == "zh-hk"
-                }) ?? resolved.captionTracks.first(where: { $0.languageCode.lowercased().hasPrefix("zh") }) {
-                    self.selectOnlineCaptionTrack(zhCaption)
-                }
-            } catch {
-                AppLogger.shared.log(.error, category: "OnlineVideo", "網址解析失敗：\(error.localizedDescription)")
-                self.showBanner("解析失敗：\(error.localizedDescription)")
-            }
-        }
-    }
-
-    private func clearOnlineStreamOptions() {
-        onlineVideoQualities = []
-        selectedOnlineQualityId = nil
-        onlineAudioTracks = []
-        selectedOnlineAudioId = nil
-        onlineCaptionTracks = []
-        selectedOnlineCaptionId = nil
-        onlineHttpHeaders = [:]
-    }
-
-    func selectOnlineQuality(_ quality: OnlineVideoQuality) {
-        guard quality.id != selectedOnlineQualityId else { return }
-        selectedOnlineQualityId = quality.id
-        let resumeAt = currentTimeSec
-        let audioURL: String?
-        if quality.needsExternalAudio {
-            audioURL = onlineAudioTracks.first(where: { $0.id == selectedOnlineAudioId })?.url.absoluteString
-                ?? onlineAudioTracks.first?.url.absoluteString
-        } else {
-            audioURL = nil
-        }
-        AppLogger.shared.log(.debug, category: "OnlineVideo", "切換線上畫質：\(quality.label)（位置 \(Self.formatTime(resumeAt))）")
-        mpvEngine.load(
-            urlString: quality.url.absoluteString,
-            httpHeaders: onlineHttpHeaders,
-            externalAudioURL: audioURL,
-            startPositionSec: resumeAt
-        )
-        showBanner("已切換畫質：\(quality.label)")
-    }
-
-    func selectOnlineAudioTrack(_ track: OnlineAudioTrack) {
-        guard track.id != selectedOnlineAudioId else { return }
-        selectedOnlineAudioId = track.id
-        AppLogger.shared.log(.debug, category: "OnlineVideo", "切換線上語音：\(track.label)")
-        mpvEngine.addExternalAudio(urlString: track.url.absoluteString, select: true)
-        showBanner("已切換語音：\(track.label)")
-    }
-
-    func selectOnlineCaptionTrack(_ track: OnlineCaptionTrack?) {
-        guard let track else {
-            selectedOnlineCaptionId = nil
-            selectSubtitleTrack(0)
-            return
-        }
-        selectedOnlineCaptionId = track.id
-        let headers = onlineHttpHeaders
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let localVTT = try await OnlineVideoResolver.downloadCaptionToTemp(track: track, headers: headers)
-                self.mpvEngine.addExternalSubtitle(path: localVTT.path, select: true)
-                AppLogger.shared.log(.debug, category: "OnlineVideo", "已載入線上字幕：\(track.label)")
-                self.showBanner("已切換字幕：\(track.label)")
-            } catch {
-                AppLogger.shared.log(.warning, category: "OnlineVideo", "載入線上字幕失敗：\(error.localizedDescription)")
-                self.showBanner("字幕載入失敗：\(error.localizedDescription)")
-            }
-        }
     }
 
     func loadNetworkFile(server: NetworkServer, remotePath: String, fileName: String) async throws {
@@ -432,7 +310,6 @@ final class SpatialPlayerViewModel {
         activeRemotePath = remotePath
         activeNetworkServer = server
         activeLocalVideoURL = nil
-        clearOnlineStreamOptions()
 
         switch server.protocol {
         case .smb:
@@ -478,10 +355,11 @@ final class SpatialPlayerViewModel {
             )
 
         case .url:
-            guard let str = item.directURLString, let url = URL(string: str) else {
-                throw URLError(.badURL)
-            }
-            loadDirectURL(url: url)
+            throw NSError(
+                domain: "IINA.History",
+                code: -3,
+                userInfo: [NSLocalizedDescriptionKey: "此版本已移除串流網址功能，請改用本機檔案或 NAS 播放。"]
+            )
 
         case .network:
             guard let serverId = item.serverId,
@@ -819,7 +697,7 @@ final class SpatialPlayerViewModel {
     }
 
     private func sampleCurrentFrameForDepth() {
-        guard (isImmersiveSpaceOpen || isStereoWindowOpen),
+        guard isStereoWindowOpen,
               aiSettings.isAIEnabled,
               let latest = activeLatestPixelBuffer(),
               latest.serial != lastDepthFrameSerial else {

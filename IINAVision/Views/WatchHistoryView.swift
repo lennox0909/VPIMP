@@ -13,7 +13,7 @@ struct WatchHistoryView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("觀看紀錄")
                         .font(.title2.bold())
-                    Text("本機、NAS 與串流影片的播放進度及 AI 3D 空間設定都會自動記憶")
+                    Text("本機與 NAS 影片的播放進度及 AI 3D 空間設定都會自動記憶")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

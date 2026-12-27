@@ -1,7 +1,72 @@
+import CoreVideo
 import RealityKit
 import SwiftUI
 import UIKit
+import os
 import simd
+
+/// Coordinates real-time frames from Native4KHardwareEngine (and libmpv fallback) + AI DepthMapFrame
+/// into StereoDIBRSynthesizer with frame coalescing so stale frames are dropped immediately.
+@MainActor
+final class StereoFramePipeline {
+    let synthesizer = StereoDIBRSynthesizer()
+    var stereoMaterial: ShaderGraphMaterial?
+    private var hwListenerId: UUID?
+    private var mpvListenerId: UUID?
+    private let pendingFlag = OSAllocatedUnfairLock(initialState: false)
+
+    func start(viewModel: SpatialPlayerViewModel) {
+        stop(viewModel: viewModel)
+        synthesizer.resetDepthHistory()
+
+        if let latest = viewModel.activeLatestPixelBuffer() {
+            synthesizer.processFrame(
+                videoPixelBuffer: latest.buffer,
+                depthFrame: viewModel.latestDepthFrame,
+                settings: viewModel.aiSettings,
+                colorProfile: viewModel.videoColorProfile
+            )
+        }
+
+        let scheduleUpload: @Sendable (SendablePixelBuffer) -> Void = { [weak self, weak viewModel] _ in
+            guard let self else { return }
+            let shouldRun = self.pendingFlag.withLock { flag -> Bool in
+                if flag { return false }
+                flag = true
+                return true
+            }
+            guard shouldRun else { return }
+
+            Task { @MainActor [weak self, weak viewModel] in
+                guard let self, let viewModel else { return }
+                self.pendingFlag.withLock { $0 = false }
+                if let latest = viewModel.activeLatestPixelBuffer() {
+                    self.synthesizer.processFrame(
+                        videoPixelBuffer: latest.buffer,
+                        depthFrame: viewModel.latestDepthFrame,
+                        settings: viewModel.aiSettings,
+                        colorProfile: viewModel.videoColorProfile
+                    )
+                }
+            }
+        }
+
+        hwListenerId = viewModel.hw4kEngine.addFrameListener(scheduleUpload)
+        mpvListenerId = viewModel.mpvEngine.addFrameListener(scheduleUpload)
+    }
+
+    func stop(viewModel: SpatialPlayerViewModel) {
+        if let id = hwListenerId {
+            viewModel.hw4kEngine.removeFrameListener(id)
+            hwListenerId = nil
+        }
+        if let id = mpvListenerId {
+            viewModel.mpvEngine.removeFrameListener(id)
+            mpvListenerId = nil
+        }
+        pendingFlag.withLock { $0 = false }
+    }
+}
 
 /// Captures the exact `UIWindowScene` owning `StereoScreenWindowView` so geometry & aspect-ratio updates
 /// target ONLY the playback window (never the Control UI window).
@@ -36,10 +101,10 @@ private struct WindowSceneAccessor: UIViewRepresentable {
     }
 }
 
-/// Native visionOS 3D Stereo Cinema Window (`WindowGroup` with `.windowStyle(.plain)`).
+/// Native visionOS 3D Stereo Planar Cinema Window (`WindowGroup` with `.windowStyle(.plain)`).
 /// - Completely transparent background (zero grey glass, zero black borders)
 /// - Automatically locks & updates the window's aspect ratio to match every video (`resizingRestrictions: .uniform`)
-/// - Hosts BOTH Planar Cinema (`平面巨幕`) and Curved IMAX (`弧形巨幕`) with native Moon Environment & Digital Crown built-in.
+/// - Hosts Planar Cinema (`平面巨幕`) with native Moon Environment & Digital Crown built-in.
 struct StereoScreenWindowView: View {
     @Bindable var viewModel: SpatialPlayerViewModel
     @Environment(\.dismissWindow) private var dismissWindow
@@ -47,7 +112,6 @@ struct StereoScreenWindowView: View {
     @State private var screenEntity: ModelEntity?
     @State private var pipeline = StereoFramePipeline()
     @State private var lastProxySize: Size3D = .zero
-    @State private var builtMode: SpatialViewingMode = .aiStereo3D
     @State private var playbackWindowScene: UIWindowScene?
 
     var body: some View {
@@ -66,11 +130,8 @@ struct StereoScreenWindowView: View {
 
             GeometryReader3D { proxy in
                 RealityView { content in
-                    let initialMode = viewModel.viewingMode
-                    let mesh = Self.buildUnitScreenMesh(mode: initialMode)
-                    self.builtMode = initialMode
-
-                    let loadedGraph = await ImmersiveCinemaView.loadCompiledStereoMaterial()
+                    let mesh = MeshResource.generatePlane(width: 1.0, height: 1.0)
+                    let loadedGraph = await Self.loadCompiledStereoMaterial()
                     pipeline.stereoMaterial = loadedGraph
 
                     if loadedGraph != nil {
@@ -83,9 +144,8 @@ struct StereoScreenWindowView: View {
                     let entity = ModelEntity(mesh: mesh, materials: [initialMat])
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                    let zOffset: Float = initialMode == .immersiveCinema ? (0.05 * fit.width) : 0.0
-                    entity.scale = SIMD3<Float>(fit.width, fit.height, initialMode == .immersiveCinema ? fit.width : 1.0)
-                    entity.position = SIMD3<Float>(0, 0, zOffset)
+                    entity.scale = SIMD3<Float>(fit.width, fit.height, 1.0)
+                    entity.position = .zero
 
                     content.add(entity)
                     self.screenEntity = entity
@@ -115,21 +175,12 @@ struct StereoScreenWindowView: View {
                     pipeline.start(viewModel: viewModel)
                 } update: { content in
                     _ = lastProxySize
-                    let currentMode = viewModel.viewingMode
                     guard let entity = screenEntity else { return }
-
-                    if builtMode != currentMode {
-                        entity.model?.mesh = Self.buildUnitScreenMesh(mode: currentMode)
-                        DispatchQueue.main.async {
-                            builtMode = currentMode
-                        }
-                    }
 
                     let bounds = content.convert(proxy.frame(in: .local), from: .local, to: .scene)
                     let fit = Self.fitSize(container: bounds.extents, aspect: viewModel.videoAspectRatio)
-                    let zOffset: Float = currentMode == .immersiveCinema ? (0.05 * fit.width) : 0.0
-                    entity.scale = SIMD3<Float>(fit.width, fit.height, currentMode == .immersiveCinema ? fit.width : 1.0)
-                    entity.position = SIMD3<Float>(0, 0, zOffset)
+                    entity.scale = SIMD3<Float>(fit.width, fit.height, 1.0)
+                    entity.position = .zero
                 }
                 .frame(depth: 0)
                 .onChange(of: proxy.size) { _, newSize in
@@ -140,9 +191,6 @@ struct StereoScreenWindowView: View {
                     if let ws = playbackWindowScene {
                         syncWindowAspectRatio(to: newAspect, on: ws)
                     }
-                }
-                .onChange(of: viewModel.viewingMode) { _, _ in
-                    lastProxySize = proxy.size
                 }
             }
             .frame(depth: 0)
@@ -207,57 +255,33 @@ struct StereoScreenWindowView: View {
         }
     }
 
-    /// Builds a unit-normalized (-0.5...0.5 in X & Y) mesh for either Planar Cinema or Curved IMAX.
-    private static func buildUnitScreenMesh(mode: SpatialViewingMode) -> MeshResource {
-        if mode == .aiStereo3D {
-            return MeshResource.generatePlane(width: 1.0, height: 1.0)
-        }
-
-        let gw = 40
-        let gh = 20
-        let arcDepth: Float = 0.05
-
-        var positions = [SIMD3<Float>]()
-        positions.reserveCapacity(gw * gh)
-        var uvs = [SIMD2<Float>]()
-        uvs.reserveCapacity(gw * gh)
-
-        for gy in 0..<gh {
-            let v = Float(gy) / Float(gh - 1)
-            let y = 0.5 - v
-            let texV = 1.0 - v
-            for gx in 0..<gw {
-                let u = Float(gx) / Float(gw - 1)
-                let nx = (u - 0.5) * 2.0
-                let x = u - 0.5
-                // Edges sit flush at z=0 while center curves gently back, never protruding over corner handles
-                let z = -(1.0 - nx * nx) * arcDepth
-                positions.append(SIMD3<Float>(x, y, z))
-                uvs.append(SIMD2<Float>(u, texV))
+    static func loadCompiledStereoMaterial() async -> ShaderGraphMaterial? {
+        if let url = Bundle.main.url(forResource: "StereoCinemaMaterial", withExtension: "reality"),
+           let root = try? await Entity(contentsOf: url) {
+            if let mat = findShaderGraphMaterial(in: root) {
+                return mat
             }
         }
+        if let sgm = try? await ShaderGraphMaterial(
+            named: "/Root/StereoCinemaMaterial",
+            from: "StereoCinemaMaterial.usda",
+            in: .main
+        ) {
+            return sgm
+        }
+        return nil
+    }
 
-        var indices = [UInt32]()
-        indices.reserveCapacity((gw - 1) * (gh - 1) * 6)
-        for gy in 0..<(gh - 1) {
-            for gx in 0..<(gw - 1) {
-                let tl = UInt32(gy * gw + gx)
-                let tr = tl + 1
-                let bl = UInt32((gy + 1) * gw + gx)
-                let br = bl + 1
-                indices.append(tl)
-                indices.append(bl)
-                indices.append(tr)
-                indices.append(tr)
-                indices.append(bl)
-                indices.append(br)
+    private static func findShaderGraphMaterial(in entity: Entity) -> ShaderGraphMaterial? {
+        if let model = entity as? ModelEntity,
+           let mat = model.model?.materials.compactMap({ $0 as? ShaderGraphMaterial }).first {
+            return mat
+        }
+        for child in entity.children {
+            if let found = findShaderGraphMaterial(in: child) {
+                return found
             }
         }
-
-        var descriptor = MeshDescriptor(name: "IINACurvedWindowScreen")
-        descriptor.positions = MeshBuffer(positions)
-        descriptor.textureCoordinates = MeshBuffer(uvs)
-        descriptor.primitives = .triangles(indices)
-        return (try? MeshResource.generate(from: [descriptor])) ?? MeshResource.generatePlane(width: 1.0, height: 1.0)
+        return nil
     }
 }
