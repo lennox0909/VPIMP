@@ -1,12 +1,34 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private enum VisionMainTab: Hashable {
+private enum VisionMainTab: CaseIterable, Identifiable, Hashable {
     case player
     case network
     case favorites
     case history
     case settings
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .player: return "播放器"
+        case .network: return "網路串流"
+        case .favorites: return "我的最愛"
+        case .history: return "觀看紀錄"
+        case .settings: return "設定"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .player: return "play.rectangle.fill"
+        case .network: return "externaldrive.connected.to.line.below"
+        case .favorites: return "star.fill"
+        case .history: return "clock.arrow.circlepath"
+        case .settings: return "gearshape.fill"
+        }
+    }
 }
 
 private enum ControlWindowStyle: String, CaseIterable, Identifiable {
@@ -43,44 +65,28 @@ struct ContentView: View {
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            playerTab
-                .tabItem {
-                    Label("播放器", systemImage: "play.rectangle.fill")
+        Group {
+            switch selectedTab {
+            case .player:
+                playerTab
+            case .network:
+                NetworkBrowserView(viewModel: viewModel) {
+                    selectedTab = .player
                 }
-                .tag(VisionMainTab.player)
-
-            NetworkBrowserView(viewModel: viewModel) {
-                selectedTab = .player
-            }
-            .tabItem {
-                Label("網路串流", systemImage: "externaldrive.connected.to.line.below")
-            }
-            .tag(VisionMainTab.network)
-
-            FavoritesView(viewModel: viewModel) { favorite in
-                viewModel.pendingFavoriteNavigation = favorite
-                selectedTab = .network
-            }
-            .tabItem {
-                Label("我的最愛", systemImage: "star.fill")
-            }
-            .tag(VisionMainTab.favorites)
-
-            WatchHistoryView(viewModel: viewModel) {
-                selectedTab = .player
-            }
-            .tabItem {
-                Label("觀看紀錄", systemImage: "clock.arrow.circlepath")
-            }
-            .tag(VisionMainTab.history)
-
-            SettingsView(viewModel: viewModel)
-                .tabItem {
-                    Label("設定", systemImage: "gearshape.fill")
+            case .favorites:
+                FavoritesView(viewModel: viewModel) { favorite in
+                    viewModel.pendingFavoriteNavigation = favorite
+                    selectedTab = .network
                 }
-                .tag(VisionMainTab.settings)
+            case .history:
+                WatchHistoryView(viewModel: viewModel) {
+                    selectedTab = .player
+                }
+            case .settings:
+                SettingsView(viewModel: viewModel)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             if controlWindowStyle == .dark {
                 RoundedRectangle(cornerRadius: 34, style: .continuous)
@@ -97,6 +103,14 @@ struct ContentView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         .opacity(isPlayingNow ? max(0.25, effectiveOpacity) : 1.0)
+        .ornament(
+            visibility: .visible,
+            attachmentAnchor: .scene(.leading),
+            contentAlignment: .trailing
+        ) {
+            sidebarOrnament
+                .padding(.trailing, 18)
+        }
         .preferredColorScheme(controlWindowStyle == .dark ? .dark : nil)
         .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
         .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
@@ -387,6 +401,51 @@ struct ContentView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(cardBackgroundStyle, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var sidebarOrnament: some View {
+        VStack(spacing: 10) {
+            ForEach(VisionMainTab.allCases) { tab in
+                let isSelected = selectedTab == tab
+                Button {
+                    selectedTab = tab
+                } label: {
+                    Image(systemName: tab.systemImage)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(isSelected ? .white : .secondary)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            isSelected ? Color.white.opacity(controlWindowStyle == .dark ? 0.18 : 0.24) : Color.clear,
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .help(tab.title)
+                .accessibilityLabel(tab.title)
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .background {
+            if controlWindowStyle == .dark {
+                Capsule()
+                    .fill(Color(white: 0.05).opacity(isPlayingNow ? max(0.18, playbackWindowOpacity * 0.92) : 0.88))
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(isPlayingNow ? 0.08 * effectiveOpacity : 0.14), lineWidth: 1)
+                    )
+            } else {
+                Color.clear
+                    .glassBackgroundEffect(in: .capsule)
+                    .opacity(effectiveOpacity)
+            }
+        }
+        .clipShape(Capsule())
+        .opacity(isPlayingNow ? max(0.25, effectiveOpacity) : 1.0)
+        .preferredColorScheme(controlWindowStyle == .dark ? .dark : nil)
+        .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
+        .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
     }
 
     private var windowAppearancePopover: some View {
