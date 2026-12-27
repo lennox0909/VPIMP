@@ -65,10 +65,6 @@ struct ContentView: View {
         isPlayingNow ? max(0.20, min(1.0, playbackWindowOpacity)) : 1.0
     }
 
-    private var behindVideoZOffset: CGFloat {
-        (isPlayingNow && keepControlBehindVideo) ? -320 : 0
-    }
-
     var body: some View {
         Group {
             switch selectedTab {
@@ -108,7 +104,6 @@ struct ContentView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         .opacity(isPlayingNow ? max(0.25, effectiveOpacity) : 1.0)
-        .offset(z: behindVideoZOffset)
         .ornament(
             visibility: .visible,
             attachmentAnchor: .scene(.leading),
@@ -116,12 +111,10 @@ struct ContentView: View {
         ) {
             sidebarOrnament
                 .padding(.trailing, 18)
-                .offset(z: behindVideoZOffset)
         }
         .preferredColorScheme(controlWindowStyle == .dark ? .dark : nil)
         .animation(.easeInOut(duration: 0.2), value: windowStyleRaw)
         .animation(.easeInOut(duration: 0.15), value: playbackWindowOpacity)
-        .animation(.easeInOut(duration: 0.25), value: keepControlBehindVideo)
         .animation(.easeInOut(duration: 0.25), value: isPlayingNow)
         .onChange(of: keepControlBehindVideo) { _, enabled in
             if enabled, isPlayingNow {
@@ -131,6 +124,13 @@ struct ContentView: View {
         .onChange(of: viewModel.isStereoWindowOpen) { _, isOpen in
             if isOpen, keepControlBehindVideo {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    viewModel.bringVideoWindowToFront()
+                }
+            }
+        }
+        .onChange(of: viewModel.isPlaying) { _, playing in
+            if playing, keepControlBehindVideo {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                     viewModel.bringVideoWindowToFront()
                 }
             }
