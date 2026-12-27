@@ -6,6 +6,7 @@ private enum VisionMainTab: Hashable {
     case network
     case favorites
     case history
+    case settings
 }
 
 struct ContentView: View {
@@ -55,6 +56,12 @@ struct ContentView: View {
                 Label("觀看紀錄", systemImage: "clock.arrow.circlepath")
             }
             .tag(VisionMainTab.history)
+
+            SettingsView(viewModel: viewModel)
+                .tabItem {
+                    Label("設定", systemImage: "gearshape.fill")
+                }
+                .tag(VisionMainTab.settings)
         }
         .onChange(of: viewModel.requestedImmersiveSync) { _, _ in
             syncDisplaySurface()

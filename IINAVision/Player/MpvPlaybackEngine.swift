@@ -110,6 +110,12 @@ final class MpvPlaybackEngine: @unchecked Sendable {
 
     init() {
         configureAudioSession()
+        AppLogger.shared.onLogLevelChanged = { [weak self] newLevel in
+            self?.mpvQueue.async { [weak self] in
+                guard let mpv = self?.mpv else { return }
+                mpv_request_log_messages(mpv, newLevel.mpvLogLevel)
+            }
+        }
     }
 
     deinit {
@@ -519,6 +525,7 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             }
         }
 
+        mpv_request_log_messages(handle, AppLogger.shared.logLevel.mpvLogLevel)
         mpv_observe_property(handle, 1, "time-pos", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 2, "duration", MPV_FORMAT_DOUBLE)
         mpv_observe_property(handle, 3, "pause", MPV_FORMAT_FLAG)
@@ -625,10 +632,29 @@ final class MpvPlaybackEngine: @unchecked Sendable {
             refreshTrackList(handle: handle)
             cbs.onFileLoaded?()
 
+        case MPV_EVENT_LOG_MESSAGE:
+            if let logPtr = event.data?.assumingMemoryBound(to: mpv_event_log_message.self).pointee {
+                let prefix = logPtr.prefix.map { String(cString: $0) } ?? "mpv"
+                let text = logPtr.text.map { String(cString: $0) } ?? ""
+                let mappedLevel: AppLogLevel
+                switch logPtr.log_level {
+                case MPV_LOG_LEVEL_FATAL, MPV_LOG_LEVEL_ERROR:
+                    mappedLevel = .error
+                case MPV_LOG_LEVEL_WARN:
+                    mappedLevel = .warning
+                case MPV_LOG_LEVEL_INFO:
+                    mappedLevel = .debug
+                default:
+                    mappedLevel = .verbose
+                }
+                AppLogger.shared.log(mappedLevel, category: "mpv/\(prefix)", text)
+            }
+
         case MPV_EVENT_END_FILE:
             if let data = event.data?.assumingMemoryBound(to: mpv_event_end_file.self).pointee {
                 if data.reason == MPV_END_FILE_REASON_ERROR {
                     let msg = String(cString: mpv_error_string(data.error))
+                    AppLogger.shared.log(.error, category: "MPV", "播放失敗：\(msg)")
                     cbs.onError?("無法播放影片：\(msg)")
                 }
             }
