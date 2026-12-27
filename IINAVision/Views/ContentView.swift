@@ -106,140 +106,107 @@ struct ContentView: View {
 
     private var playerTab: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text("IINA-Leno")
-                            .font(.title2.bold())
-                        Text("visionOS AI 3D")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.blue.opacity(0.22), in: Capsule())
-                        if let banner = viewModel.statusBanner {
-                            Text(banner)
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3)
-                                .background(.blue.opacity(0.22), in: Capsule())
-                                .lineLimit(1)
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(viewModel.currentURL == nil ? "IINA-Leno" : viewModel.videoTitle)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if viewModel.renderPixelWidth >= 3000 {
+                            Text("4K")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.purple.opacity(0.28), in: Capsule())
+                                .foregroundStyle(.purple)
+                                .fixedSize()
+                        }
+                        if viewModel.videoColorProfile.transfer != .sdr {
+                            Text(viewModel.videoColorProfile.displayLabel)
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.orange.opacity(0.28), in: Capsule())
+                                .foregroundStyle(.orange)
+                                .fixedSize()
                         }
                     }
-                    Text(viewModel.videoTitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if let banner = viewModel.statusBanner {
+                        Text(banner)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 Button {
                     showFileImporter = true
                 } label: {
-                    Label("開啟影片檔", systemImage: "folder")
+                    Label("開啟影片", systemImage: "folder")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .fixedSize()
             }
-            .fixedSize(horizontal: false, vertical: true)
 
             if viewModel.currentURL == nil {
                 emptyStateView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    immersiveStatusPanel
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-            }
-
-            if viewModel.currentURL != nil {
+                compactSettingsPanel
                 playbackControlBar
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(20)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
             Image(systemName: "view.3d")
-                .font(.system(size: 54))
+                .font(.system(size: 40))
                 .foregroundStyle(.blue)
-            Text("將普通 2D 影片即時轉為 AI 3D 平面巨幕")
-                .font(.title3.bold())
-            Text("開啟本機影片或切到左側「網路串流」連線區網 NAS，即可於平面巨幕享受原生 4K 與 AI 3D 立體觀影體驗。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 480)
-            Text("AI 深度引擎：\(viewModel.depthEngineLabel)")
+            Text("AI 3D 平面巨幕播放器")
+                .font(.headline)
+            Text("開啟本機影片或切到左側「網路串流」連線區網 NAS，即可於平面巨幕享受原生 4K 與 AI 3D 觀影。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.top, 4)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
         }
-        .frame(maxWidth: .infinity, minHeight: 320)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 180)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private var immersiveStatusPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Label(viewModel.viewingMode.rawValue, systemImage: viewModel.viewingMode.systemImage)
-                    .font(.headline)
-                if viewModel.renderPixelWidth >= 3000 {
-                    Text("4K UHD")
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.purple.opacity(0.28), in: Capsule())
-                        .foregroundStyle(.purple)
-                }
-                if viewModel.videoColorProfile.transfer != .sdr {
-                    Text(viewModel.videoColorProfile.displayLabel)
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.orange.opacity(0.28), in: Capsule())
-                        .foregroundStyle(.orange)
-                }
-                Spacer()
-                if viewModel.aiSettings.isAIEnabled {
-                    Text(viewModel.depthEngineLabel)
-                        .font(.caption)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.blue.opacity(0.18), in: Capsule())
-                        .lineLimit(1)
-                } else {
-                    Text("2D 原畫質模式")
-                        .font(.caption)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.white.opacity(0.12), in: Capsule())
-                }
-            }
+    private var compactSettingsPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 16) {
+                Toggle("AI 3D", isOn: $viewModel.aiSettings.isAIEnabled.animation(.easeInOut(duration: 0.2)))
+                    .fixedSize()
+                Toggle("暗房", isOn: $viewModel.aiSettings.dimSurroundings)
+                    .fixedSize()
 
-            // Native visionOS Environment (Moon / Digital Crown) is always built-in
-            HStack(spacing: 20) {
-                Toggle("AI 2D → 3D", isOn: $viewModel.aiSettings.isAIEnabled.animation(.easeInOut(duration: 0.2)))
-                Toggle("暗房調光", isOn: $viewModel.aiSettings.dimSurroundings)
                 Spacer(minLength: 8)
-                HStack(spacing: 6) {
-                    Text("畫質上限")
+
+                HStack(spacing: 8) {
+                    Text("畫質")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Picker("畫質上限", selection: Binding(
+                        .fixedSize()
+                    Picker("畫質", selection: Binding(
                         get: { viewModel.aiSettings.resolutionCap },
                         set: { viewModel.setResolutionCap($0) }
                     )) {
                         ForEach(PlaybackResolutionCap.allCases) { cap in
-                            Text(cap.rawValue).tag(cap)
+                            Text(cap.shortLabel).tag(cap)
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 210)
+                    .frame(width: 196)
                 }
             }
             .toggleStyle(.switch)
@@ -247,29 +214,33 @@ struct ContentView: View {
             // Adaptive AI 3D sliders: automatically hidden when in pure 2D mode
             if viewModel.aiSettings.isAIEnabled {
                 Divider()
-                HStack(spacing: 20) {
+                HStack(spacing: 16) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("3D 景深強度：\(Int(viewModel.aiSettings.depthStrength * 100))%")
-                            .font(.caption)
+                        Text("景深 \(Int(viewModel.aiSettings.depthStrength * 100))%")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Slider(value: $viewModel.aiSettings.depthStrength, in: 0...1)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("焦點平面：\(Int(viewModel.aiSettings.convergence * 100))%")
-                            .font(.caption)
+                        Text("焦點 \(Int(viewModel.aiSettings.convergence * 100))%")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Slider(value: $viewModel.aiSettings.convergence, in: 0...1)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("防閃爍平滑：\(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
-                            .font(.caption)
+                        Text("平滑 \(Int(viewModel.aiSettings.temporalSmoothing * 100))%")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                         Slider(value: $viewModel.aiSettings.temporalSmoothing, in: 0.1...0.9)
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var playbackControlBar: some View {
@@ -353,7 +324,8 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 

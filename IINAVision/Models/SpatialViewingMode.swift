@@ -26,6 +26,14 @@ enum PlaybackResolutionCap: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
+    var shortLabel: String {
+        switch self {
+        case .uhd4K: return "4K"
+        case .qhd2K: return "2K"
+        case .fhd1080p: return "1080p"
+        }
+    }
+
     var maxWidth: Int {
         switch self {
         case .uhd4K: return 3840
